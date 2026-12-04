@@ -19,6 +19,16 @@ import {
 } from './lib/firebase';
 import { SpreadsheetFile, Worksheet, ActivityLog, HubItem } from './types';
 import { mockSpreadsheets } from './data/mockSpreadsheets';
+import { TradingCalculator } from './components/TradingCalculator';
+import { ToastContainer, ToastMessage } from './components/ToastContainer';
+import {
+  APPS_SCRIPT_URL,
+  getActiveAppsScriptUrl,
+  saveAppsScriptUrl,
+  postToAppsScriptWebhook,
+  formatThaiTimestamp,
+  APPS_SCRIPT_WEBHOOK_TEMPLATE,
+} from './lib/appsScriptWebhook';
 import {
   FileSpreadsheet,
   Search,
@@ -88,7 +98,11 @@ import {
   Popcorn,
   Tv2,
   Compass,
-  Award
+  Award,
+  Send,
+  Wrench,
+  Link2,
+  Check
 } from 'lucide-react';
 
 
@@ -662,346 +676,217 @@ function SafeHtmlContent({ htmlContent, className = '' }: SafeHtmlContentProps) 
   );
 }
 
-// Subcategories of software based on user screenshot with vibrant, eye-catching distinct icons and gradients
+// =========================================================================
+// หมวดหมู่หลัก 3 หมวดที่ชัดเจนและตรงกับฐานข้อมูล:
+// 1. คลังซอฟต์แวร์ (Software) — Freeware & Open Source
+// 2. เครื่องมือ & บอทเทรด (Trading) — Forex/Gold EA, Indicators & Utilities
+// 3. ศูนย์รวมความบันเทิง (Entertainment) — ลิงก์รวมความบันเทิงและสื่อส่วนตัว
+// =========================================================================
+export type MainCategoryKey = 'Software' | 'Trading' | 'Entertainment';
+
+const CATEGORY_META: Record<
+  MainCategoryKey,
+  {
+    label: string;
+    shortLabel: string;
+    actionLabel: 'ดาวน์โหลดไฟล์' | 'ใช้งานเครื่องมือ' | 'เปิดดูวิดีโอ';
+    fallbackImage: string;
+  }
+> = {
+  Software: {
+    label: 'คลังซอฟต์แวร์',
+    shortLabel: 'คลังซอฟต์แวร์',
+    actionLabel: 'ดาวน์โหลดไฟล์',
+    fallbackImage: '/src/assets/images/hub_software_opensource_1796311368491.jpg',
+  },
+  Trading: {
+    label: 'เครื่องมือ & บอทเทรด',
+    shortLabel: 'เครื่องมือ & บอทเทรด',
+    actionLabel: 'ใช้งานเครื่องมือ',
+    fallbackImage: '/src/assets/images/hub_trading_gold_1796311368436.jpg',
+  },
+  Entertainment: {
+    label: 'ศูนย์รวมความบันเทิง',
+    shortLabel: 'ศูนย์รวมความบันเทิง',
+    actionLabel: 'เปิดดูวิดีโอ',
+    fallbackImage: '/src/assets/images/hub_entertainment_media_1796311367720.jpg',
+  },
+};
+
+const classifyItemCategory = (p: HubItem): MainCategoryKey => {
+  const text = `${p.category || ''} ${p.type || ''} ${p.subCategory || ''}`.toLowerCase();
+  const titleText = (p.title || '').toLowerCase();
+
+  // 1. เครื่องมือ & บอทเทรด (Trading)
+  if (
+    text.includes('เทรด') ||
+    text.includes('forex') ||
+    text.includes('ea') ||
+    text.includes('บอท') ||
+    text.includes('trading') ||
+    text.includes('trade') ||
+    text.includes('indicator') ||
+    text.includes('อินดิเคเตอร์') ||
+    text.includes('xauusd') ||
+    text.includes('mt4') ||
+    text.includes('mt5') ||
+    text.includes('robot') ||
+    text.includes('deriv')
+  ) {
+    return 'Trading';
+  }
+
+  // 2. ศูนย์รวมความบันเทิง (Entertainment)
+  if (
+    text.includes('บันเทิง') ||
+    text.includes('entertainment') ||
+    text.includes('วิดีโอ') ||
+    text.includes('video') ||
+    text.includes('ดูหนัง') ||
+    text.includes('หนัง') ||
+    text.includes('movie') ||
+    text.includes('cinema') ||
+    text.includes('series') ||
+    text.includes('ซีรี') ||
+    text.includes('ซีรี่') ||
+    text.includes('เพลง') ||
+    text.includes('music') ||
+    text.includes('สารคดี') ||
+    text.includes('การ์ตูน') ||
+    text.includes('อนิเมะ') ||
+    p.isVideo
+  ) {
+    return 'Entertainment';
+  }
+
+  // 3. คลังซอฟต์แวร์ (Software) — Default for Freeware / Open Source / Utilities
+  if (
+    text.includes('ซอฟต์แวร์') ||
+    text.includes('software') ||
+    text.includes('freeware') ||
+    text.includes('open source') ||
+    text.includes('program') ||
+    text.includes('โปรแกรม') ||
+    text.includes('โหลด') ||
+    text.includes('app') ||
+    titleText.includes('open source') ||
+    titleText.includes('freeware')
+  ) {
+    return 'Software';
+  }
+
+  return 'Software';
+};
+
+// Resolve real usable external URL from Google Sheets link/video columns (or null if missing)
+const resolveItemActionUrl = (p: HubItem): string | null => {
+  const candidates = [p.downloadUrl, p.videoEmbedUrl];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const cleaned = extractCleanUrl(raw).trim();
+    if (
+      cleaned &&
+      cleaned !== '#' &&
+      (cleaned.startsWith('https://') || cleaned.startsWith('http://'))
+    ) {
+      return cleaned;
+    }
+  }
+  return null;
+};
+
+// Consolidated, clean subcategories for each of the 3 main categories
 const SOFTWARE_SUBCATEGORIES = [
+  { id: 'All', name: 'ทั้งหมด', icon: Layout, keywords: [] as string[] },
   {
-    id: 'All',
-    name: 'Все สมาชิก',
-    thaiName: 'ทั้งหมด (Show All)',
-    icon: Layout,
-    color: '#f59e0b',
-    gradient: 'from-amber-500 to-yellow-400 text-black',
-    shadowGlow: 'hover:shadow-amber-500/20'
-  },
-  {
-    id: 'windows',
-    name: 'Windows',
-    thaiName: 'Windows Software',
+    id: 'desktop',
+    name: 'โปรแกรมคอมพิวเตอร์',
     icon: Monitor,
-    color: '#0078d4',
-    gradient: 'from-[#0078d4] to-[#00bcf2] text-white',
-    shadowGlow: 'hover:shadow-blue-500/20'
+    keywords: ['windows', 'win', 'mac', 'linux', 'pc', 'desktop', 'office', 'libreoffice', '7-zip', 'archive', 'vlc', 'utility'],
   },
   {
-    id: 'mac',
-    name: 'Mac',
-    thaiName: 'Mac Software',
-    icon: Laptop,
-    color: '#a2a2a2',
-    gradient: 'from-zinc-500 to-gray-300 text-slate-950',
-    shadowGlow: 'hover:shadow-zinc-500/20'
+    id: 'creative',
+    name: 'งานออกแบบ & สื่อ',
+    icon: Palette,
+    keywords: ['design', 'graphics', 'gimp', 'blender', 'obs', 'video', 'audio', 'audacity', 'music', 'media', '3d', 'font', 'กราฟิก', 'วิดีโอ', 'เสียง', 'แต่งภาพ'],
   },
   {
-    id: 'android',
-    name: 'Android App',
-    thaiName: 'Android App & APK',
+    id: 'dev',
+    name: 'เครื่องมือพัฒนา & Open Source',
+    icon: Code2,
+    keywords: ['code', 'vs code', 'dev', 'open source', 'github', 'python', 'wordpress', 'web', 'resource', 'script', 'โปรแกรมมิ่ง', 'โอเพนซอร์ส'],
+  },
+  {
+    id: 'mobile',
+    name: 'แอปมือถือ & เทมเพลต',
     icon: Smartphone,
-    color: '#a4c639',
-    gradient: 'from-emerald-600 to-lime-500 text-white',
-    shadowGlow: 'hover:shadow-emerald-500/20'
+    keywords: ['android', 'ios', 'mobile', 'apk', 'app', 'template', 'sheet', 'notion', 'เทมเพลต', 'มือถือ', 'เอกสาร', 'e-book', 'ebook', 'pdf'],
+  },
+];
+
+const TRADING_SUBCATEGORIES = [
+  { id: 'All', name: 'ทั้งหมด', icon: Layout, keywords: [] as string[] },
+  {
+    id: 'ea_bots',
+    name: 'บอทเทรดอัตโนมัติ (EA)',
+    icon: Bot,
+    keywords: ['ea', 'bot', 'robot', 'mt4', 'mt5', 'deriv', 'synthetic', 'บอท', 'อัตโนมัติ'],
   },
   {
-    id: 'audiobooks',
-    name: 'Audiobooks',
-    thaiName: 'หนังสือเสียง / ไฟล์เสียง',
-    icon: Headphones,
-    color: '#1da1f2',
-    gradient: 'from-teal-500 to-cyan-400 text-white',
-    shadowGlow: 'hover:shadow-teal-500/20'
+    id: 'indicators',
+    name: 'อินดิเคเตอร์วิเคราะห์กราฟ',
+    icon: TrendingUp,
+    keywords: ['indicator', 'smc', 'fibonacci', 'fibo', 'chart', 'tradingview', 'อินดิเคเตอร์', 'กราฟ', 'แนวรับ'],
   },
   {
-    id: 'ebooks',
-    name: 'E-Books',
-    thaiName: 'E-Books & เอกสาร PDF',
-    icon: BookOpen,
-    color: '#2f80ed',
-    gradient: 'from-blue-600 to-indigo-500 text-white',
-    shadowGlow: 'hover:shadow-indigo-500/20'
+    id: 'utilities',
+    name: 'บริหารความเสี่ยง & สคริปต์',
+    icon: Terminal,
+    keywords: ['risk', 'trailing', 'breakeven', 'script', 'helper', 'session', 'manager', 'news', 'ความเสี่ยง', 'สคริปต์', 'เครื่องมือ'],
+  },
+];
+
+const ENTERTAINMENT_SUBCATEGORIES = [
+  { id: 'All', name: 'ทั้งหมด', icon: Layout, keywords: [] as string[] },
+  {
+    id: 'films',
+    name: 'ภาพยนตร์ & หนังสั้น',
+    icon: Film,
+    keywords: ['film', 'movie', 'short', 'cinema', 'sci-fi', 'open movie', 'ภาพยนตร์', 'หนังสั้น', 'หนัง', 'วิดีโอ'],
   },
   {
-    id: 'videos',
-    name: 'Videos',
-    thaiName: 'สื่อบทเรียน / วิดีโอสื่อ',
-    icon: Tv,
-    color: '#9b51e0',
-    gradient: 'from-purple-600 to-fuchsia-500 text-white',
-    shadowGlow: 'hover:shadow-purple-500/20'
+    id: 'animation',
+    name: 'แอนิเมชัน & การ์ตูน',
+    icon: Clapperboard,
+    keywords: ['animation', 'animated', 'cartoon', 'anime', 'blender', 'แอนิเมชัน', 'การ์ตูน', 'อนิเมะ'],
+  },
+  {
+    id: 'series_docs',
+    name: 'สารคดี & ซีรีส์',
+    icon: Tv2,
+    keywords: ['series', 'documentary', 'nasa', 'space', 'earth', 'ซีรีส์', 'ซีรี่ย์', 'สารคดี'],
   },
   {
     id: 'music',
-    name: 'Music',
-    thaiName: 'ซอฟต์แวร์แต่งเพลง / 音楽',
+    name: 'เพลง & สตรีมผ่อนคลาย',
     icon: Music,
-    color: '#f2c94c',
-    gradient: 'from-amber-500 to-orange-400 text-slate-900',
-    shadowGlow: 'hover:shadow-amber-500/20'
+    keywords: ['music', 'lofi', 'radio', 'audio', 'podcast', 'live', 'เพลง', 'ดนตรี', 'พอดแคสต์'],
   },
-  {
-    id: 'games',
-    name: 'Games Bundle',
-    thaiName: 'เกมรวม / เกมส์บิลด์',
-    icon: Gamepad2,
-    color: '#2d9cdb',
-    gradient: 'from-cyan-600 to-teal-400 text-white',
-    shadowGlow: 'hover:shadow-cyan-500/20'
-  },
-  {
-    id: 'wordpress',
-    name: 'Wordpress',
-    thaiName: 'Wordpress & WordPress',
-    icon: Globe,
-    color: '#21759b',
-    gradient: 'from-[#21759b] to-[#124964] text-white',
-    shadowGlow: 'hover:shadow-slate-500/20'
-  },
-  {
-    id: 'elementor',
-    name: 'Elementor',
-    thaiName: 'Elementor templates',
-    icon: Layers,
-    color: '#92003b',
-    gradient: 'from-red-700 to-rose-500 text-white',
-    shadowGlow: 'hover:shadow-red-500/20'
-  },
-  {
-    id: 'fonts',
-    name: 'Font Collection',
-    thaiName: 'ฟอนต์สวย / อักษรศิลป์',
-    icon: Type,
-    color: '#eb5757',
-    gradient: 'from-[#eb5757] to-[#ee5533] text-white',
-    shadowGlow: 'hover:shadow-orange-500/20'
-  },
-  {
-    id: 'home',
-    name: 'Home & Interior',
-    thaiName: 'โมเดลแต่งบ้าน / กีต้าร์',
-    icon: Home,
-    color: '#27ae60',
-    gradient: 'from-emerald-500 to-teal-400 text-white',
-    shadowGlow: 'hover:shadow-emerald-500/20'
-  },
-  {
-    id: 'education',
-    name: 'Education',
-    thaiName: 'ชุดความรู้การศึกษา / 學科',
-    icon: GraduationCap,
-    color: '#56ccf2',
-    gradient: 'from-sky-500 to-sky-300 text-slate-950',
-    shadowGlow: 'hover:shadow-sky-500/20'
-  },
-  {
-    id: 'magazines',
-    name: 'Magazine Bundle',
-    thaiName: 'นิตยสารเล่มหนังสือ',
-    icon: Book,
-    color: '#f2994a',
-    gradient: 'from-amber-500 to-orange-400 text-white',
-    shadowGlow: 'hover:shadow-orange-500/20'
-  },
-  {
-    id: 'assets',
-    name: 'Premium Assets',
-    thaiName: 'โมเดลกราฟิก / Presets',
-    icon: Palette,
-    color: '#bb6bd9',
-    gradient: 'from-pink-600 to-rose-400 text-white',
-    shadowGlow: 'hover:shadow-pink-500/20'
-  },
-  {
-    id: 'resources',
-    name: 'Resources',
-    thaiName: 'เครื่องมือเดฟ / ซอร์สโค้ด',
-    icon: Code2,
-    color: '#e08244',
-    gradient: 'from-orange-500 to-yellow-500 text-white',
-    shadowGlow: 'hover:shadow-orange-500/20'
-  },
-  {
-    id: 'bundles',
-    name: 'Software Bundle',
-    thaiName: 'ซอฟต์แวร์ชุดมัดจำคุ้มค่า',
-    icon: Package,
-    color: '#6fcf97',
-    gradient: 'from-green-500 to-[#3bb173] text-white',
-    shadowGlow: 'hover:shadow-green-500/20'
-  },
-  {
-    id: 'success',
-    name: 'Success Program',
-    thaiName: 'โปรแกรมความสำเร็จ / พัฒนาตน',
-    icon: Trophy,
-    color: '#d0021b',
-    gradient: 'from-red-600 to-rose-600 text-white',
-    shadowGlow: 'hover:shadow-red-500/20'
-  }
-];
-
-// Subcategories of Forex EA based on user's forexneo.com official screenshot
-const FOREX_SUBCATEGORIES = [
-  {
-    id: 'All',
-    name: 'All Bots',
-    thaiName: 'บอทและตัวบ่งชี้ทั้งหมด',
-    icon: Layout,
-    color: '#3b82f6',
-    gradient: 'from-blue-600 to-indigo-500 text-white',
-    shadowGlow: 'hover:shadow-blue-500/20'
-  },
-  {
-    id: 'mt4_robot',
-    name: 'MT4 Forex Robot',
-    thaiName: 'บอทช่วยเทรดอัตโนมัติบน MT4',
-    icon: Bot,
-    color: '#ff5722',
-    gradient: 'from-orange-600 to-amber-500 text-white',
-    shadowGlow: 'hover:shadow-orange-500/20'
-  },
-  {
-    id: 'mt5_robot',
-    name: 'MT5 Forex Robot',
-    thaiName: 'บอทช่วยเทรดอัตโนมัติบน MT5',
-    icon: Cpu,
-    color: '#00d2ff',
-    gradient: 'from-cyan-500 to-blue-500 text-white',
-    shadowGlow: 'hover:shadow-cyan-500/20'
-  },
-  {
-    id: 'deriv_bot',
-    name: 'Deriv Trading Bot',
-    thaiName: 'บอทเทรดรันผ่านแพลตฟอร์ม Deriv',
-    icon: Terminal,
-    color: '#e31c5f',
-    gradient: 'from-rose-600 to-pink-500 text-white',
-    shadowGlow: 'hover:shadow-rose-500/20'
-  },
-  {
-    id: 'mt5_synthetic',
-    name: 'MT5 Synthetic Robot',
-    thaiName: 'บอทเทรดยอดนิยมดัชนีจำลอง',
-    icon: Activity,
-    color: '#8b5cf6',
-    gradient: 'from-violet-600 to-fuchsia-500 text-white',
-    shadowGlow: 'hover:shadow-violet-500/20'
-  },
-  {
-    id: 'mt4_indicator',
-    name: 'MT4 Indicators',
-    thaiName: 'เครื่องมือนำสายตาช่วยเทรด MT4',
-    icon: TrendingUp,
-    color: '#10b981',
-    gradient: 'from-emerald-500 to-teal-400 text-white',
-    shadowGlow: 'hover:shadow-emerald-500/20'
-  },
-  {
-    id: 'mt5_indicator',
-    name: 'MT5 Indicators',
-    thaiName: 'เครื่องมือนำสายตาช่วยเทรด MT5',
-    icon: BarChart3,
-    color: '#f43f5e',
-    gradient: 'from-rose-500 to-orange-400 text-white',
-    shadowGlow: 'hover:shadow-rose-550/20'
-  }
-];
-
-// Subcategories of Movies based on 24-hds.com screenshot
-const MOVIE_SUBCATEGORIES = [
-  {
-    id: 'All',
-    name: 'ทั้งหมด',
-    thaiName: 'หนัง & ซีรี่ส์ทั้งหมด',
-    icon: Layout,
-    color: '#71717a',
-    gradient: 'from-zinc-600 to-zinc-500 text-white',
-    shadowGlow: 'hover:shadow-zinc-500/20'
-  },
-  {
-    id: 'online',
-    name: 'ดูหนังออนไลน์',
-    thaiName: 'หนังออนไลน์ HD ชัดเว่อร์',
-    icon: Film,
-    color: '#e11d48',
-    gradient: 'from-rose-600 to-pink-500 text-white',
-    shadowGlow: 'hover:shadow-rose-500/20'
-  },
-  {
-    id: 'new2026',
-    name: 'หนังใหม่ 2026',
-    thaiName: 'หนังยอดนิยมประจำปี 2026',
-    icon: Sparkles,
-    color: '#f59e0b',
-    gradient: 'from-amber-500 to-yellow-400 text-black',
-    shadowGlow: 'hover:shadow-amber-500/20'
-  },
-  {
-    id: 'theaters',
-    name: 'หนังชนโรง',
-    thaiName: 'หนังที่เพิ่งฉายในเครือเมเจอร์/เอสเอฟ',
-    icon: Popcorn,
-    color: '#10b981',
-    gradient: 'from-emerald-500 to-teal-400 text-white',
-    shadowGlow: 'hover:shadow-emerald-500/20'
-  },
-  {
-    id: 'cartoons',
-    name: 'หนังการ์ตูน',
-    thaiName: 'อนิเมชั่น, อนิเมะญี่ปุ่น & การ์ตูนพากย์ไทย',
-    icon: Clapperboard,
-    color: '#8b5cf6',
-    gradient: 'from-violet-600 to-indigo-500 text-white',
-    shadowGlow: 'hover:shadow-violet-500/20'
-  },
-  {
-    id: 'thai',
-    name: 'หนังไทย',
-    thaiName: 'หนังไทยแท้ ภาพยนตร์ไทยยอดฮิต',
-    icon: Compass,
-    color: '#06b6d4',
-    gradient: 'from-cyan-500 to-blue-500 text-white',
-    shadowGlow: 'hover:shadow-cyan-500/20'
-  },
-  {
-    id: 'series',
-    name: 'ดูซีรี่ส์',
-    thaiName: 'ซีรี่สเกาหลี, จีน, ฝรั่ง สนุกเต็มอิ่ม',
-    icon: Tv2,
-    color: '#ec4899',
-    gradient: 'from-pink-500 to-rose-450 text-white',
-    shadowGlow: 'hover:shadow-pink-500/20'
-  },
-  {
-    id: 'netflix',
-    name: 'NETFLIX',
-    thaiName: 'ซีรี่ส์สตรีมมิ่ง & หนังดังจาก Netflix',
-    icon: Flame,
-    color: '#dc2626',
-    gradient: 'from-[#e50914] to-[#b81d24] text-white',
-    shadowGlow: 'hover:shadow-red-600/30'
-  },
-  {
-    id: 'imdb',
-    name: 'TOP IMDB',
-    thaiName: 'สุดยอดหนังคะแนนรีวิวสูงประวัติศาสตร์',
-    icon: Award,
-    color: '#ca8a04',
-    gradient: 'from-yellow-600 to-amber-500 text-white',
-    shadowGlow: 'hover:shadow-yellow-500/20'
-  }
 ];
 
 // =========================================================================
-// ⚙️ การตั้งค่า Google Sheets เริ่มต้นสำหรับแสดงผลบนเว็บจริง (Vercel / โดเมนส่วนตัว)
+// การตั้งค่า Google Sheets & Google Apps Script Webhook เริ่มต้น
 // =========================================================================
-// - เพื่อให้ผู้เยี่ยมชมเว็บทั่วไป (Public Visitors) สามารถดึงข้อมูลจริงจาก Google Sheets ของคุณไปแสดงผลได้ทันที
-// - กรุณาตรวจสอบให้แน่ใจว่าได้แชร์ไฟล์ Google Sheets เป็น "ทุกคนที่มีลิงก์มีสิทธิ์อ่าน" (Anyone with the link can view)
-// - สามารถระบุค่าเหล่านี้เพื่อฝังเป็นค่าเริ่มต้นถาวรของเว็บไซต์ได้เลย หรือกำหนดผ่าน Environment Variables ในระบบโฮสติ้ง เช่น Vercel
-export const GLOBAL_DEFAULT_SPREADSHEET_ID = ((import.meta as any).env?.VITE_DEFAULT_SPREADSHEET_ID) || '1hi9o6Ek7cnGXpNOmu159fqGOxwPodWrVZoCcpZ7gjWw'; // วาง ID ของ Google Sheets เริ่มต้นตรงนี้ (หรือใช้ VITE_DEFAULT_SPREADSHEET_ID ใน Vercel)
-export const GLOBAL_DEFAULT_APPS_SCRIPT_URL = ((import.meta as any).env?.VITE_DEFAULT_APPS_SCRIPT_URL) || 'https://script.google.com/macros/s/AKfycbwgKJbOlPqY6ZlnYQZlGQRB7zFu7w5dJFhjUlQY7VgrIWvnwgtHlsOw7BfBrEPgHPe6/exec'; // วาง Google Apps Script Web App URL เริ่มต้นตรงนี้
-export const GLOBAL_DEFAULT_FIREBASE_CONFIG = ((import.meta as any).env?.VITE_DEFAULT_FIREBASE_CONFIG) || '{"apiKey":"AIzaSyA3cIS9OgIUmJqTh-B73p97HCjAWm9og9E","authDomain":"cultivated-clock-67k72.firebaseapp.com","projectId":"cultivated-clock-67k72","storageBucket":"cultivated-clock-67k72.firebasestorage.app","messagingSenderId":"930501346572","appId":"1:930501346572:web:e51f98283bc1782ff3f529"}'; // วาง Firebase JSON Config เริ่มต้นตรงนี้
-export const GLOBAL_DEFAULT_GOOGLE_CLIENT_ID = ((import.meta as any).env?.VITE_DEFAULT_GOOGLE_CLIENT_ID) || ''; // วาง Google Client ID เริ่มต้นตรงนี้
+export const GLOBAL_DEFAULT_SPREADSHEET_ID =
+  ((import.meta as any).env?.VITE_DEFAULT_SPREADSHEET_ID) || '1hi9o6Ek7cnGXpNOmu159fqGOxwPodWrVZoCcpZ7gjWw';
+export const GLOBAL_DEFAULT_APPS_SCRIPT_URL = APPS_SCRIPT_URL;
+export const GLOBAL_DEFAULT_FIREBASE_CONFIG =
+  ((import.meta as any).env?.VITE_DEFAULT_FIREBASE_CONFIG) ||
+  '{"apiKey":"AIzaSyA3cIS9OgIUmJqTh-B73p97HCjAWm9og9E","authDomain":"cultivated-clock-67k72.firebaseapp.com","projectId":"cultivated-clock-67k72","storageBucket":"cultivated-clock-67k72.firebasestorage.app","messagingSenderId":"930501346572","appId":"1:930501346572:web:e51f98283bc1782ff3f529"}';
+export const GLOBAL_DEFAULT_GOOGLE_CLIENT_ID = ((import.meta as any).env?.VITE_DEFAULT_GOOGLE_CLIENT_ID) || '';
 
 export default function App() {
-  // Navigation tabs (Home, Movies, Software, Forex EA, Donate, Admin Settings)
+  // Navigation tabs (Home, Software, Trading, Entertainment, Donate, SheetsConfig)
   const [activeTab, setActiveTab] = useState<string>('Home');
 
   // Authentication states
@@ -1096,19 +981,24 @@ export default function App() {
   // System diagnostic logs
   const [logs, setLogs] = useState<ActivityLog[]>([]);
 
-  // Local/Offline spreadsheets (including any updates done in sandbox) loaded from localStorage
+  // Local/Offline spreadsheets loaded from localStorage (automatically refreshes if legacy mock data detected)
   const [localSpreadsheets, setLocalSpreadsheets] = useState(() => {
     try {
       const saved = localStorage.getItem('hubfree_sandbox_spreadsheets');
       if (saved) {
         const parsed = JSON.parse(saved);
-        const defaultMock = mockSpreadsheets.find(s => s.id === 'hubfree-products-database');
+        const defaultMock = mockSpreadsheets.find((s) => s.id === 'hubfree-products-database');
         const savedDefault = parsed.find((s: any) => s.id === 'hubfree-products-database');
         if (defaultMock && savedDefault) {
-          const savedRowsCount = savedDefault.sheets?.['All Products']?.length || 0;
-          const mockRowsCount = defaultMock.sheets?.['All Products']?.length || 0;
-          if (savedRowsCount < mockRowsCount) {
+          const serialized = JSON.stringify(savedDefault.sheets?.['All Products'] || []);
+          const hasLegacyMock =
+            serialized.includes('Pre-activated') ||
+            serialized.includes('24-hds') ||
+            serialized.includes('Bypass Premium') ||
+            serialized.includes('playmogo.com');
+          if (hasLegacyMock || (savedDefault.sheets?.['All Products']?.length || 0) < 2) {
             savedDefault.sheets['All Products'] = defaultMock.sheets['All Products'];
+            savedDefault.sheets['Donation Logs'] = defaultMock.sheets['Donation Logs'];
             localStorage.setItem('hubfree_sandbox_spreadsheets', JSON.stringify(parsed));
           }
         }
@@ -1129,53 +1019,67 @@ export default function App() {
     }
   }, [localSpreadsheets]);
 
-  // Reset selected software, forex & movies sub-category filter when switching main menu tabs
-  useEffect(() => {
-    setSelectedSoftwareSubcat('All');
-    setSelectedForexSubcat('All');
-    setSelectedMovieSubcat('All');
-  }, [activeTab]);
+  // Toast notifications state
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+  const pushToast = useCallback(
+    (type: ToastMessage['type'], title: string, description?: string) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, type, title, description }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    []
+  );
 
-  // Selected item state for detail view popup
-  const [selectedProduct, setSelectedProduct] = useState<HubItem | null>(null);
-
-  // Lock/Unlock premium files state & parameters
-  const [unlockedProductIds, setUnlockedProductIds] = useState<string[]>(() => {
+  // Real-time local click counters layered on top of spreadsheet downloads count
+  const [localClickCounts, setLocalClickCounts] = useState<Record<string, number>>(() => {
     try {
-      const saved = localStorage.getItem('unlocked_product_ids');
+      const saved = localStorage.getItem('hub_click_counts_v1');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  // Submitted donation logs (sent via POST to Google Apps Script + cached locally for instant UI feedback)
+  const [submittedDonations, setSubmittedDonations] = useState<
+    Array<{ name: string; amount: string; date: string; message: string; reference?: string }>
+  >(() => {
+    try {
+      const saved = localStorage.getItem('hub_submitted_donations_v1');
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
     }
   });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('unlocked_product_ids', JSON.stringify(unlockedProductIds));
-    } catch (err) {
-      console.error('Failed to save unlocked product ids:', err);
-    }
-  }, [unlockedProductIds]);
+  // Donation form states
+  const [donorName, setDonorName] = useState('');
+  const [donationAmount, setDonationAmount] = useState('50');
+  const [donationReference, setDonationReference] = useState('');
+  const [donationMessage, setDonationMessage] = useState('');
+  const [isSubmittingDonation, setIsSubmittingDonation] = useState(false);
 
-  const [pendingUnlockProduct, setPendingUnlockProduct] = useState<HubItem | null>(null);
-  const [activeUnlockTab, setActiveUnlockTab] = useState<'Sponsors' | 'TeaFee' | 'VipCode'>('Sponsors');
-  const [clickedSponsors, setClickedSponsors] = useState<number[]>([]);
-  const [teaFeeAmount, setTeaFeeAmount] = useState<number>(19);
-  const [paymentTxId, setPaymentTxId] = useState('');
-  const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
-  const [unlockVipCode, setUnlockVipCode] = useState('');
-  
-  // Custom states for interactive slip upload and OCR AI scanner
-  const [uploadedSlipUrl, setUploadedSlipUrl] = useState<string | null>(null);
-  const [showVipCodeSuccess, setShowVipCodeSuccess] = useState<string | null>(null);
-  const [aiVerificationLogs, setAiVerificationLogs] = useState<string[]>([]);
-  const [isDragActive, setIsDragActive] = useState(false);
+  // Webhook URL quick settings UI states
+  const [showWebhookConfig, setShowWebhookConfig] = useState(false);
+  const [webhookUrlDraft, setWebhookUrlDraft] = useState(() => getActiveAppsScriptUrl());
+  const [webhookCopied, setWebhookCopied] = useState(false);
 
-  // Search filter query
+  // Selected item state for detail view popup
+  const [selectedProduct, setSelectedProduct] = useState<HubItem | null>(null);
+
+  // Search filter query & active subcategory for the 3 main categories
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedSoftwareSubcat, setSelectedSoftwareSubcat] = useState<string>('All');
-  const [selectedForexSubcat, setSelectedForexSubcat] = useState<string>('All');
-  const [selectedMovieSubcat, setSelectedMovieSubcat] = useState<string>('All');
+  const [selectedSubcat, setSelectedSubcat] = useState<string>('All');
+
+  // Reset subcategory filter when switching main menu tabs
+  useEffect(() => {
+    setSelectedSubcat('All');
+  }, [activeTab]);
 
   // Customer Pagination State: 20, 50, 100 items per page with arrow navigation
   const [itemsPerPage, setItemsPerPage] = useState<number>(() => {
@@ -1189,24 +1093,24 @@ export default function App() {
   });
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // Reset pagination to page 1 whenever user changes tab, search query, or sub-categories
+  // Reset pagination to page 1 whenever user changes tab, search query, or sub-category
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, searchQuery, selectedSoftwareSubcat, selectedForexSubcat, selectedMovieSubcat]);
+  }, [activeTab, searchQuery, selectedSubcat]);
 
   // New product input state (for DB cell appender)
   const [showAddForm, setShowAddForm] = useState(false);
   const [newProduct, setNewProduct] = useState({
     title: '',
-    category: 'บอท Forex EA',
+    category: 'เครื่องมือ & บอทเทรด',
     description: '',
     detailedDescription: '',
-    views: '100',
-    downloads: '10',
-    fileSize: '5.0 MB',
-    imageUrl: 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=600&q=80',
+    views: '0',
+    downloads: '0',
+    fileSize: '1.5 MB',
+    imageUrl: '/src/assets/images/hub_trading_gold_1796311368436.jpg',
     downloadUrl: '',
-    rating: '5.0'
+    rating: '4.9'
   });
 
   // Cell editing states for spreadsheet table
@@ -1467,7 +1371,7 @@ export default function App() {
           sheets: {
             'Sheet1': [
               ['Title', 'Category', 'Description', 'DetailedDescription', 'Views', 'Downloads', 'FileSize', 'ImageUrl', 'DownloadUrl', 'Rating'],
-              ['บอท Forex EA ช่วยเทรดระดับเทพ', 'บอท Forex EA', 'คำโปรยอธิบายตัวอย่างผลิตภัณฑ์', '<p>นี่คือเนื้อหารายละเอียดตัวเต็มที่สามารถเขียนโค้ด <b>HTML</b> เช่น <i>ตัวเอียง</i> หรือบันทึกจัดเต็มได้ระยิบระยับ!</p>', '450', '25', '3.8 MB', 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=600&q=80', '#', '4.9']
+              ['XAUUSD Risk Manager EA (MT5)', 'เครื่องมือ & บอทเทรด', 'เครื่องมือช่วยคำนวณ Lot Size และตั้ง Stop Loss อัตโนมัติสำหรับ MT5', '<p>รองรับการบริหารความเสี่ยงแบบกำหนดเปอร์เซ็นต์ความเสี่ยงต่อออเดอร์</p>', '450', '25', '3.8 MB', '/src/assets/images/hub_trading_gold_1796311368436.jpg', '', '4.9']
             ]
           }
         };
@@ -2014,8 +1918,8 @@ export default function App() {
       newProduct.views,
       newProduct.downloads,
       newProduct.fileSize,
-      newProduct.imageUrl || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=600&q=80',
-      newProduct.downloadUrl || '#',
+      newProduct.imageUrl || '/src/assets/images/hub_software_opensource_1796311368491.jpg',
+      newProduct.downloadUrl || '',
       newProduct.rating
     ];
 
@@ -2036,20 +1940,21 @@ export default function App() {
         })
       );
       setSheetRows((prev) => [...prev, rowValues]);
-      addLog('success', 'บันทึกตารางสินค้าสำเร็จ (ในระบบแซนด์บอกซ์หลัก)');
+      addLog('success', 'บันทึกตารางสินค้าสำเร็จ (ในโหมด Sandbox)');
+      pushToast('success', 'เพิ่มรายการสำเร็จ', newProduct.title);
       setShowAddForm(false);
       // Reset form fields
       setNewProduct({
         title: '',
-        category: 'บอท Forex EA',
+        category: 'เครื่องมือ & บอทเทรด',
         description: '',
         detailedDescription: '',
-        views: '100',
-        downloads: '10',
+        views: '0',
+        downloads: '0',
         fileSize: '5.0 MB',
-        imageUrl: 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=600&q=80',
+        imageUrl: '/src/assets/images/hub_trading_gold_1796311368436.jpg',
         downloadUrl: '',
-        rating: '5.0'
+        rating: '4.9'
       });
       return;
     }
@@ -2063,19 +1968,20 @@ export default function App() {
     try {
       await appendRowToSpreadsheet(activeSpreadsheetId, activeWorksheet, rowValues, token);
       setSheetRows((prev) => [...prev, rowValues]);
-      addLog('success', `อัปโหลดบันทึกแถวใหม่ใส่ Google Sheet สำเร็จแล้ว! วลี: "${newProduct.title}"`);
+      addLog('success', `อัปโหลดบันทึกแถวใหม่ใส่ Google Sheet สำเร็จแล้ว: "${newProduct.title}"`);
+      pushToast('success', 'เพิ่มรายการลง Google Sheets สำเร็จ', newProduct.title);
       setShowAddForm(false);
       setNewProduct({
         title: '',
-        category: 'บอท Forex EA',
+        category: 'เครื่องมือ & บอทเทรด',
         description: '',
         detailedDescription: '',
-        views: '100',
-        downloads: '10',
+        views: '0',
+        downloads: '0',
         fileSize: '5.0 MB',
-        imageUrl: 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=600&q=80',
+        imageUrl: '/src/assets/images/hub_trading_gold_1796311368436.jpg',
         downloadUrl: '',
-        rating: '5.0'
+        rating: '4.9'
       });
     } catch (err: any) {
       addLog('error', `ไม่สามารถเสริมข้อมูลลงใน Google Sheet ได้: ${err.message}`);
@@ -2404,151 +2310,104 @@ export default function App() {
     });
   }
 
-  // Client Filter products by search terms and header tabs (Loose matching for better robustness after user edits)
-  const filteredProducts = useMemo(() => {
-    return products.filter((p) => {
-      const pTitle = (p.title || '').toLowerCase();
-      const pDesc = (p.description || '').toLowerCase();
-      const pCat = (p.category || '').toLowerCase();
-      const pType = (p.type || '').toLowerCase();
-      const pSub = (p.subCategory || '').toLowerCase();
-      const q = searchQuery.toLowerCase();
-
-      // Search Box filter
-      const matchesSearch =
-        pTitle.includes(q) ||
-        pDesc.includes(q) ||
-        pCat.includes(q) ||
-        pType.includes(q) ||
-        pSub.includes(q);
-
-      // Categorised tabs selection filter
-      if (activeTab === 'Home') return matchesSearch;
-      
-      const isMovie = pCat.includes('ดูหนัง') || pCat.includes('หนัง') || pCat.includes('movie') || pCat.includes('cinema') || pCat.includes('series') ||
-                      pType.includes('movie') || pType.includes('หนัง') || pType.includes('ซีรี่') || pType.includes('ซีรี') || pType.includes('cinema') || pType.includes('series');
-                      
-      const isSoftware = pCat.includes('ซอฟต์แวร์') || pCat.includes('software') || pCat.includes('program') || pCat.includes('โหลด') || pCat.includes('ดาวน์โหลด') || pCat.includes('app') ||
-                         pType.includes('software') || pType.includes('program') || pType.includes('ซอฟต์แวร์') || pType.includes('แอป') || pType.includes('app') || pType.includes('ดาวน์โหลด') || pType.includes('โหลด');
-
-      const isEA = pCat.includes('ea') || pCat.includes('forex') || pCat.includes('บอท') || pCat.includes('คีย์บอท') || pCat.includes('trade') ||
-                   pType.includes('ea') || pType.includes('forex') || pType.includes('บอท') || pType.includes('robot') || pType.includes('trade');
-
-      const matchesKeywords = (keywords: string[], subcatId?: string) => {
-        const inBasic = keywords.some(kw => pCat.includes(kw) || pTitle.includes(kw) || pDesc.includes(kw) || pType.includes(kw) || pSub.includes(kw));
-        if (inBasic) return true;
-        if (subcatId && (pSub.includes(subcatId.toLowerCase()) || subcatId.toLowerCase().includes(pSub))) return true;
-        return false;
-      };
-
-      if (activeTab === 'Movies') {
-        if (!isMovie) return false;
-
-        if (selectedMovieSubcat !== 'All') {
-          const subcatKeysMap: Record<string, string[]> = {
-            online: ['ดูหนังออนไลน์', 'ออนไลน์', 'online', 'พากย์ไทย', 'ซับไทย', 'เสียงไทย', 'soundtrack', 'master'],
-            new2026: ['2026', 'หนังใหม่', 'ใหม่ล่าสุด', 'ปี 2026'],
-            theaters: ['ชนโรง', 'ใหม่ชนโรง', 'master', 'hd', 'โรง', 'theater', 'cinema'],
-            cartoons: ['การ์ตูน', 'cartoon', 'anime', 'อนิเมะ', 'ดิสนีย์', 'disney', 'pixar'],
-            thai: ['หนังไทย', 'ภาพยนตร์ไทย', 'ไทย', 'สหมงคล', 'gdh', 't-pop'],
-            series: ['ซีรี่ย์', 'ซีรีส์', 'series', 'เกาหลี', 'จีน', 'korean', 'chinese', 'netflix series'],
-            netflix: ['netflix', 'เน็ตฟลิกท์', 'เน็ตฟลิค', 'เน็ตฟลิกซ์', 'เน็ตฟลิก', 'nf'],
-            imdb: ['imdb', 'คะแนนสูง', 'top raw', 'award', 'ออสการ์', 'oscar', '9.', '8.']
-          };
-
-          const keywords = subcatKeysMap[selectedMovieSubcat];
-          if (keywords) {
-            const matchesSubcat = matchesKeywords(keywords, selectedMovieSubcat);
-            if (!matchesSubcat) return false;
-          }
-        }
-        return isMovie && matchesSearch;
-      }
-      if (activeTab === 'Software') {
-        if (!isSoftware) return false;
-
-        // Custom sub-category filtering based on keywords matching screenshot
-        if (selectedSoftwareSubcat !== 'All') {
-          const subcatKeysMap: Record<string, string[]> = {
-            windows: ['windows', 'win', 'pc', 'ms'],
-            mac: ['mac', 'apple', 'osx', 'os x', 'dmg'],
-            android: ['android', 'apk', 'app', 'smartphone'],
-            audiobooks: ['audiobook', 'audio', 'sound', 'หนังสือเสียง'],
-            ebooks: ['e-book', 'ebook', 'book', 'หนังสือ', 'pdf', 'epub'],
-            videos: ['video', 'คอร์ส', 'คลิป', 'หนัง', 'media', 'movie'],
-            music: ['music', 'เพลง', 'sound', 'mp3', 'wave'],
-            games: ['game', 'เกม', 'steam', 'bundle'],
-            wordpress: ['wordpress', 'wp', 'theme', 'plugin'],
-            elementor: ['elementor', 'add-on', 'template'],
-            fonts: ['font', 'ฟอนต์', 'อักษร', 'type'],
-            home: ['home', 'interior', 'บ้าน', 'แต่งบ้าน', 'decor'],
-            education: ['education', 'เรียน', 'ความรู้', 'school', 'course', 'สอน'],
-            magazines: ['magazine', 'นิตยสาร'],
-            assets: ['asset', 'กราฟิก', '3d', 'premium', 'mockup', 'vector', 'psd'],
-            resources: ['resource', 'code', 'ลิงก์', 'เว็บ', 'source'],
-            bundles: ['bundle', 'รวม', 'ชุด', 'แพ็ค'],
-            success: ['success', 'mindset', 'เป้าหมาย', 'ชนะ', 'โค้ช']
-          };
-
-          const keywords = subcatKeysMap[selectedSoftwareSubcat];
-          if (keywords) {
-            const matchesSubcat = matchesKeywords(keywords, selectedSoftwareSubcat);
-            if (!matchesSubcat) return false;
-          }
-        }
-        return isSoftware && matchesSearch;
-      }
-      if (activeTab === 'Forex EA') {
-        if (!isEA) return false;
-
-        if (selectedForexSubcat !== 'All') {
-          const subcatKeysMap: Record<string, string[]> = {
-            mt4_robot: ['mt4 robot', 'mt4_robot', 'mt4-robot', 'mt4', 'meta 4', 'metatrader 4'],
-            mt5_robot: ['mt5 robot', 'mt5_robot', 'mt5-robot', 'mt5', 'meta 5', 'metatrader 5'],
-            deriv_bot: ['deriv', 'binary.com', 'deriv trading bot', 'deriv bot', 'deriv_bot', 'deriv-bot'],
-            mt5_synthetic: ['synthetic', 'synthetic indices', 'synthetics', 'volatility index', 'crash boom', 'vix'],
-            mt4_indicator: ['indicator', 'indicators', 'mt4 indicator', 'อินดิเคเตอร์ mt4', 'อินดิ mt4', 'indicator mt4'],
-            mt5_indicator: ['mt5 indicator', 'อินดิเคเตอร์ mt5', 'อินดิ mt5', 'indicator mt5']
-          };
-
-          const keywords = subcatKeysMap[selectedForexSubcat];
-          if (keywords) {
-            let matchesSubcat = false;
-            const matchesBase = matchesKeywords(keywords, selectedForexSubcat);
-
-            if (selectedForexSubcat === 'mt4_robot') {
-              matchesSubcat = (matchesBase || pSub.includes('robot') || pSub.includes('bot')) && 
-                              (pCat.includes('ea') || pCat.includes('bot') || pCat.includes('robot') || pTitle.includes('bot') || pTitle.includes('ea') || pTitle.includes('robot') || pDesc.includes('ea') || pDesc.includes('robot') || pType.includes('ea') || pType.includes('bot') || pType.includes('robot'));
-            } else if (selectedForexSubcat === 'mt5_robot') {
-              matchesSubcat = (matchesBase || pSub.includes('robot') || pSub.includes('bot')) && 
-                              (pCat.includes('ea') || pCat.includes('bot') || pCat.includes('robot') || pTitle.includes('bot') || pTitle.includes('ea') || pTitle.includes('robot') || pDesc.includes('ea') || pDesc.includes('robot') || pType.includes('ea') || pType.includes('bot') || pType.includes('robot'));
-            } else if (selectedForexSubcat === 'mt4_indicator') {
-              matchesSubcat = (pCat.includes('indicator') || pTitle.includes('indicator') || pDesc.includes('indicator') || pTitle.includes('ระบบเทรด') || pTitle.includes('เครื่องมือ') || pType.includes('indicator') || pSub.includes('indicator')) && 
-                              (pCat.includes('mt4') || pTitle.includes('mt4') || pDesc.includes('mt4') || pCat.includes('meta 4') || pTitle.includes('meta 4') || pType.includes('mt4') || pSub.includes('mt4'));
-            } else if (selectedForexSubcat === 'mt5_indicator') {
-              matchesSubcat = (pCat.includes('indicator') || pTitle.includes('indicator') || pDesc.includes('indicator') || pTitle.includes('ระบบเทรด') || pTitle.includes('เครื่องมือ') || pType.includes('indicator') || pSub.includes('indicator')) && 
-                              (pCat.includes('mt5') || pTitle.includes('mt5') || pDesc.includes('mt5') || pCat.includes('meta 5') || pTitle.includes('meta 5') || pType.includes('mt5') || pSub.includes('mt5'));
-            } else {
-              matchesSubcat = matchesBase;
-            }
-            if (!matchesSubcat) return false;
-          }
-        }
-        return isEA && matchesSearch;
-      }
-      
-      return matchesSearch;
+  // Category counts for the 3 main categories
+  const categoryCounts = useMemo(() => {
+    const counts: Record<'All' | MainCategoryKey, number> = {
+      All: products.length,
+      Software: 0,
+      Trading: 0,
+      Entertainment: 0,
+    };
+    products.forEach((p) => {
+      const cat = classifyItemCategory(p);
+      counts[cat]++;
     });
-  }, [products, activeTab, searchQuery, selectedSoftwareSubcat, selectedForexSubcat, selectedMovieSubcat]);
+    return counts;
+  }, [products]);
 
-  // Parse Spreadsheet Cells `sheetRows` into list of typed donation registries
+  // Active sub-categories list based on current main tab
+  const activeSubcategories = useMemo(() => {
+    if (activeTab === 'Software') return SOFTWARE_SUBCATEGORIES;
+    if (activeTab === 'Trading') return TRADING_SUBCATEGORIES;
+    if (activeTab === 'Entertainment') return ENTERTAINMENT_SUBCATEGORIES;
+    return [];
+  }, [activeTab]);
+
+  // Sub-category counts for the currently selected main category
+  const activeSubcatCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: 0 };
+    if (activeTab !== 'Software' && activeTab !== 'Trading' && activeTab !== 'Entertainment') {
+      return counts;
+    }
+    const subList =
+      activeTab === 'Software'
+        ? SOFTWARE_SUBCATEGORIES
+        : activeTab === 'Trading'
+          ? TRADING_SUBCATEGORIES
+          : ENTERTAINMENT_SUBCATEGORIES;
+    subList.forEach((s) => {
+      counts[s.id] = 0;
+    });
+
+    products.forEach((p) => {
+      if (classifyItemCategory(p) !== activeTab) return;
+      counts.All++;
+      const haystack = `${p.title || ''} ${p.description || ''} ${p.category || ''} ${p.type || ''} ${p.subCategory || ''}`.toLowerCase();
+      subList.forEach((sub) => {
+        if (sub.id === 'All') return;
+        if (sub.keywords.some((kw) => haystack.includes(kw))) {
+          counts[sub.id]++;
+        }
+      });
+    });
+    return counts;
+  }, [products, activeTab]);
+
+  // Clean 3-category + search + subcategory filtering
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    return products.filter((p) => {
+      const itemCat = classifyItemCategory(p);
+      const haystack = `${p.title || ''} ${p.description || ''} ${p.category || ''} ${p.type || ''} ${p.subCategory || ''}`.toLowerCase();
+
+      if (q && !haystack.includes(q)) {
+        return false;
+      }
+
+      if (activeTab === 'Home') {
+        return true;
+      }
+
+      if (activeTab === 'Software' || activeTab === 'Trading' || activeTab === 'Entertainment') {
+        if (itemCat !== activeTab) return false;
+
+        if (selectedSubcat !== 'All') {
+          const subList =
+            activeTab === 'Software'
+              ? SOFTWARE_SUBCATEGORIES
+              : activeTab === 'Trading'
+                ? TRADING_SUBCATEGORIES
+                : ENTERTAINMENT_SUBCATEGORIES;
+          const activeSub = subList.find((s) => s.id === selectedSubcat);
+          if (activeSub && activeSub.keywords.length > 0) {
+            const matched = activeSub.keywords.some((kw) => haystack.includes(kw));
+            if (!matched) return false;
+          }
+        }
+        return true;
+      }
+
+      return true;
+    });
+  }, [products, activeTab, searchQuery, selectedSubcat]);
+
+  // Parse Spreadsheet Cells `sheetRows` + locally submitted real-time donations into Donation Logs list
   const donations = useMemo(() => {
-    // If donation sheet is selected, try to parse it. Otherwise load mock logs
-    const activeSheet = localSpreadsheets.find((s) => s.id === activeSpreadsheetId);
+    const activeSheet = localSpreadsheets.find((s: any) => s.id === activeSpreadsheetId);
     let rawDonations: string[][] = [];
 
     if (isCloudMode && activeSpreadsheetId) {
-      // If we find 'Donation Logs' worksheet in state worksheets, query it
       const found = worksheets.find((w) => w.title === 'Donation Logs');
       if (found && activeWorksheet === 'Donation Logs') {
         rawDonations = sheetRows;
@@ -2557,199 +2416,43 @@ export default function App() {
       rawDonations = activeSheet?.sheets['Donation Logs'] || [];
     }
 
-    if (!rawDonations || rawDonations.length < 2) {
-      // Fallback default mocked donation registries
-      return [
-        { name: 'คุณภานุวัฒน์', amount: '200 บาท', date: 'วันนี้', message: 'ขอบคุณสำหรับบอท Forex ทองคำปังมาก!' },
-        { name: 'คุณธวัชชัย', amount: '50 บาท', date: 'เมื่อวานนี้', message: 'สนับสนุนช่องทางแจกไอทีดีๆ ครับ' },
-        { name: 'คุณแว่นตาหวาน', amount: '100 บาท', date: '3 วันที่แล้ว', message: 'หนังชนโรง คมชัดสมสิริ สนับสนุนกาแฟจ้า' }
-      ];
-    }
+    const sheetEntries =
+      rawDonations && rawDonations.length >= 2
+        ? rawDonations.slice(1).map((row) => ({
+            name: row[0] || 'ผู้สนับสนุนไม่ระบุนาม',
+            amount: row[1] || '50 บาท',
+            date: row[2] || 'เมื่อเร็วๆ นี้',
+            message: row[3] || 'ร่วมสนับสนุนค่าดูแลระบบและเซิร์ฟเวอร์',
+            reference: row[4] || '',
+          }))
+        : [
+            {
+              name: 'คุณสมศักดิ์',
+              amount: '200 บาท',
+              date: '02/12/2026',
+              message: 'ขอบคุณสำหรับเครื่องมือคำนวณ Lot และอินดิเคเตอร์ฟรีครับ',
+            },
+            {
+              name: 'คุณอัมพร',
+              amount: '100 บาท',
+              date: '01/12/2026',
+              message: 'สนับสนุนค่าเช่าเซิร์ฟเวอร์และคลังซอฟต์แวร์ Open Source ดีๆ ครับ',
+            },
+            {
+              name: 'คุณสุรีย์',
+              amount: '50 บาท',
+              date: '30/11/2026',
+              message: 'เว็บใช้งานง่าย สะอาดตา แวะมาสนับสนุนกาแฟให้ผู้พัฒนาครับ',
+            },
+          ];
 
-    return rawDonations.slice(1).map((row, i) => ({
-      name: row[0] || 'ผู้ใจบุญไม่ประสงค์ออกนาม',
-      amount: row[1] || '10 บาท',
-      date: row[2] || 'เมื่อเร็วๆ นี้',
-      message: row[3] || 'สนับสนุนทีมงานต่อนะครับสู้ๆ'
-    }));
-  }, [sheetRows, activeWorksheet, activeSpreadsheetId, worksheets, isCloudMode, localSpreadsheets]);
-
-
-
-  // Dynamically calculate product counts for each of the Movies sub-categories matching the user's movie screen
-  const movieSubcatCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      All: 0,
-      online: 0,
-      new2026: 0,
-      theaters: 0,
-      cartoons: 0,
-      thai: 0,
-      series: 0,
-      netflix: 0,
-      imdb: 0
-    };
-
-    products.forEach((p) => {
-      const pCat = (p.category || '').toLowerCase();
-      const pTitle = (p.title || '').toLowerCase();
-      const pDesc = (p.description || '').toLowerCase();
-
-      const isMovie = pCat.includes('ดูหนัง') || pCat.includes('หนัง') || pCat.includes('movie') || pCat.includes('cinema') || pCat.includes('series');
-      if (!isMovie) return;
-
-      counts.All++;
-
-      const subcatKeysMap: Record<string, string[]> = {
-        online: ['ดูหนังออนไลน์', 'ออนไลน์', 'online', 'พากย์ไทย', 'ซับไทย', 'เสียงไทย', 'soundtrack', 'master'],
-        new2026: ['2026', 'หนังใหม่', 'ใหม่ล่าสุด', 'ปี 2026'],
-        theaters: ['ชนโรง', 'ใหม่ชนโรง', 'master', 'hd', 'โรง', 'theater', 'cinema'],
-        cartoons: ['การ์ตูน', 'cartoon', 'anime', 'อนิเมะ', 'ดิสนีย์', 'disney', 'pixar'],
-        thai: ['หนังไทย', 'ภาพยนตร์ไทย', 'ไทย', 'สหมงคล', 'gdh', 't-pop'],
-        series: ['ซีรี่ย์', 'ซีรีส์', 'series', 'เกาหลี', 'จีน', 'korean', 'chinese', 'netflix series'],
-        netflix: ['netflix', 'เน็ตฟลิกท์', 'เน็ตฟลิค', 'เน็ตฟลิกซ์', 'เน็ตฟลิก', 'nf'],
-        imdb: ['imdb', 'คะแนนสูง', 'top raw', 'award', 'ออสการ์', 'oscar', '9.', '8.']
-      };
-
-      Object.entries(subcatKeysMap).forEach(([subcat, keywords]) => {
-        const match = keywords.some(kw => pCat.includes(kw) || pTitle.includes(kw) || pDesc.includes(kw));
-        if (match) {
-          counts[subcat]++;
-        }
-      });
-    });
-
-    return counts;
-  }, [products]);
-
-  // Dynamically calculate product counts for each of the 6 Forex EA sub-categories matching the user's uploaded screen
-  const forexSubcatCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      All: 0,
-      mt4_robot: 0,
-      mt5_robot: 0,
-      deriv_bot: 0,
-      mt5_synthetic: 0,
-      mt4_indicator: 0,
-      mt5_indicator: 0
-    };
-
-    products.forEach((p) => {
-      const pCat = (p.category || '').toLowerCase();
-      const pTitle = (p.title || '').toLowerCase();
-      const pDesc = (p.description || '').toLowerCase();
-
-      const isEA = pCat.includes('ea') || pCat.includes('forex') || pCat.includes('บอท') || pCat.includes('คีย์บอท') || pCat.includes('trade');
-      if (!isEA) return;
-
-      counts.All++;
-
-      const subcatKeysMap: Record<string, string[]> = {
-        mt4_robot: ['mt4 robot', 'mt4_robot', 'mt4-robot', 'mt4', 'meta 4', 'metatrader 4'],
-        mt5_robot: ['mt5 robot', 'mt5_robot', 'mt5-robot', 'mt5', 'meta 5', 'metatrader 5'],
-        deriv_bot: ['deriv', 'binary.com', 'deriv trading bot', 'deriv bot', 'deriv_bot', 'deriv-bot'],
-        mt5_synthetic: ['synthetic', 'synthetic indices', 'synthetics', 'volatility index', 'crash boom', 'vix'],
-        mt4_indicator: ['indicator', 'indicators', 'mt4 indicator', 'อินดิเคเตอร์ mt4', 'อินดิ mt4', 'indicator mt4'],
-        mt5_indicator: ['mt5 indicator', 'อินดิเคเตอร์ mt5', 'อินดิ mt5', 'indicator mt5']
-      };
-
-      Object.entries(subcatKeysMap).forEach(([subcat, keywords]) => {
-        let match = false;
-        if (subcat === 'mt4_robot') {
-          match = keywords.some(kw => pCat.includes(kw) || pTitle.includes(kw) || pDesc.includes(kw)) && 
-                  (pCat.includes('ea') || pCat.includes('bot') || pCat.includes('robot') || pTitle.includes('bot') || pTitle.includes('ea') || pTitle.includes('robot') || pDesc.includes('ea') || pDesc.includes('robot'));
-        } else if (subcat === 'mt5_robot') {
-          match = keywords.some(kw => pCat.includes(kw) || pTitle.includes(kw) || pDesc.includes(kw)) && 
-                  (pCat.includes('ea') || pCat.includes('bot') || pCat.includes('robot') || pTitle.includes('bot') || pTitle.includes('ea') || pTitle.includes('robot') || pDesc.includes('ea') || pDesc.includes('robot'));
-        } else if (subcat === 'mt4_indicator') {
-          match = (pCat.includes('indicator') || pTitle.includes('indicator') || pDesc.includes('indicator') || pTitle.includes('ระบบเทรด') || pTitle.includes('เครื่องมือ')) && 
-                  (pCat.includes('mt4') || pTitle.includes('mt4') || pDesc.includes('mt4') || pCat.includes('meta 4') || pTitle.includes('meta 4'));
-        } else if (subcat === 'mt5_indicator') {
-          match = (pCat.includes('indicator') || pTitle.includes('indicator') || pDesc.includes('indicator') || pTitle.includes('ระบบเทรด') || pTitle.includes('เครื่องมือ')) && 
-                  (pCat.includes('mt5') || pTitle.includes('mt5') || pDesc.includes('mt5') || pCat.includes('meta 5') || pTitle.includes('meta 5'));
-        } else {
-          match = keywords.some(kw => pCat.includes(kw) || pTitle.includes(kw) || pDesc.includes(kw));
-        }
-        if (match) {
-          counts[subcat]++;
-        }
-      });
-    });
-
-    return counts;
-  }, [products]);
-
-  // Dynamically calculate product counts for each of the 18 sub-categories matching the user's uploaded screen
-  const subcatCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      All: 0,
-      windows: 0,
-      mac: 0,
-      android: 0,
-      audiobooks: 0,
-      ebooks: 0,
-      videos: 0,
-      music: 0,
-      games: 0,
-      wordpress: 0,
-      elementor: 0,
-      fonts: 0,
-      home: 0,
-      education: 0,
-      magazines: 0,
-      assets: 0,
-      resources: 0,
-      bundles: 0,
-      success: 0
-    };
-
-    products.forEach((p) => {
-      const pCat = (p.category || '').toLowerCase();
-      const pTitle = (p.title || '').toLowerCase();
-      const pDesc = (p.description || '').toLowerCase();
-
-      const isSoftware = pCat.includes('ซอฟต์แวร์') || pCat.includes('software') || pCat.includes('program') || pCat.includes('โหลด') || pCat.includes('ดาวน์โหลด') || pCat.includes('app');
-      if (!isSoftware) return;
-
-      counts.All++;
-
-      const subcatKeysMap: Record<string, string[]> = {
-        windows: ['windows', 'win', 'pc', 'ms'],
-        mac: ['mac', 'apple', 'osx', 'os x', 'dmg'],
-        android: ['android', 'apk', 'app', 'smartphone'],
-        audiobooks: ['audiobook', 'audio', 'sound', 'หนังสือเสียง'],
-        ebooks: ['e-book', 'ebook', 'book', 'หนังสือ', 'pdf', 'epub'],
-        videos: ['video', 'คอร์ส', 'คลิป', 'หนัง', 'media', 'movie'],
-        music: ['music', 'เพลง', 'sound', 'mp3', 'wave'],
-        games: ['game', 'เกม', 'steam', 'bundle'],
-        wordpress: ['wordpress', 'wp', 'theme', 'plugin'],
-        elementor: ['elementor', 'add-on', 'template'],
-        fonts: ['font', 'ฟอนต์', 'อักษร', 'type'],
-        home: ['home', 'interior', 'บ้าน', 'แต่งบ้าน', 'decor'],
-        education: ['education', 'เรียน', 'ความรู้', 'school', 'course', 'สอน'],
-        magazines: ['magazine', 'นิตยสาร'],
-        assets: ['asset', 'กราฟิก', '3d', 'premium', 'mockup', 'vector', 'psd'],
-        resources: ['resource', 'code', 'ลิงก์', 'เว็บ', 'source'],
-        bundles: ['bundle', 'รวม', 'ชุด', 'แพ็ค'],
-        success: ['success', 'mindset', 'เป้าหมาย', 'ชนะ', 'โค้ช']
-      };
-
-      Object.entries(subcatKeysMap).forEach(([subcat, keywords]) => {
-        const match = keywords.some(kw => pCat.includes(kw) || pTitle.includes(kw) || pDesc.includes(kw));
-        if (match) {
-          counts[subcat]++;
-        }
-      });
-    });
-
-    return counts;
-  }, [products]);
+    return [...submittedDonations, ...sheetEntries];
+  }, [sheetRows, activeWorksheet, activeSpreadsheetId, worksheets, isCloudMode, localSpreadsheets, submittedDonations]);
 
   // Customer Pagination Calculation (Max 100 items per page with choices 20 / 50 / 100)
   const totalCatalogItems = filteredProducts.length;
   const totalPages = Math.max(1, Math.ceil(totalCatalogItems / itemsPerPage));
 
-  // Auto-clamp currentPage if it exceeds totalPages
   useEffect(() => {
     if (currentPage > totalPages && totalPages > 0) {
       setCurrentPage(totalPages);
@@ -2786,7 +2489,6 @@ export default function App() {
     return { startItem, endItem, totalPages };
   }, [totalCatalogItems, currentPage, itemsPerPage, totalPages]);
 
-  // Page pills generator with ellipsis for smooth jumping
   const visiblePagePills = useMemo(() => {
     const total = totalPages;
     if (total <= 7) {
@@ -2813,211 +2515,348 @@ export default function App() {
     return pills;
   }, [totalPages, currentPage]);
 
-  // High-performance featured product picker (Shown on page 1 only)
+  // Featured product spotlight (shown on page 1 when not on Trading tab where Calculator leads)
   const featuredProduct = useMemo(() => {
-    if (currentPage !== 1 || filteredProducts.length === 0) return null;
+    if (currentPage !== 1 || filteredProducts.length === 0 || activeTab === 'Trading') return null;
     return filteredProducts[0];
-  }, [filteredProducts, currentPage]);
+  }, [filteredProducts, currentPage, activeTab]);
 
-  // Remaining list products for the current page view
+  // Grid products for the current page view
   const gridProducts = useMemo(() => {
     if (filteredProducts.length === 0) return [];
-    if (currentPage === 1) {
-      // On page 1: item 0 is presented in the top Hero Spotlight; remaining items for page 1 appear in grid
+    if (currentPage === 1 && featuredProduct) {
       return filteredProducts.slice(1, itemsPerPage);
     }
-    // On subsequent pages: all items for that page appear directly in grid
     const startIdx = (currentPage - 1) * itemsPerPage;
     const endIdx = startIdx + itemsPerPage;
     return filteredProducts.slice(startIdx, endIdx);
-  }, [filteredProducts, currentPage, itemsPerPage]);
+  }, [filteredProducts, currentPage, itemsPerPage, featuredProduct]);
 
-  // Function to simulate dynamic visual click/download triggers with success prompts
-  const triggerDownloadAction = (product: HubItem) => {
-    // If the product is already unlocked, trigger download directly
-    if (unlockedProductIds.includes(product.id)) {
-      const cleanUrl = extractCleanUrl(product.downloadUrl);
-      addLog('success', `คำขอดาวน์โหลด: กำลังเปลี่ยนเส้นทางสำหรับ "${product.title}"`, `ลิงก์: ${cleanUrl || product.videoEmbedUrl || '#'}`);
-      
-      if (product.isVideo && product.videoEmbedUrl) {
-        setSelectedProduct(product);
-      } else if (cleanUrl && cleanUrl !== '#' && (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://'))) {
-        window.open(cleanUrl, '_blank');
-      } else if (product.videoEmbedUrl) {
-        setSelectedProduct(product);
+  // Compute displayed click/download count combining sheet baseline + live clicks
+  const getDisplayedClickCount = useCallback(
+    (item: HubItem) => {
+      const base = parseInt(String(item.downloads || '0').replace(/[^0-9]/g, ''), 10) || 0;
+      const extra = localClickCounts[item.title] || 0;
+      return base + extra;
+    },
+    [localClickCounts]
+  );
+
+  // Real POST (JSON) Webhook: Log click event to Google Sheets when user clicks card action link
+  const handleTrackItemClick = useCallback(
+    async (
+      product: HubItem,
+      clickType: 'ดาวน์โหลดไฟล์' | 'ใช้งานเครื่องมือ' | 'เปิดดูวิดีโอ',
+      targetUrl: string
+    ) => {
+      const catKey = classifyItemCategory(product);
+      const catLabel = CATEGORY_META[catKey].label;
+
+      // 1. Update local click counter immediately
+      setLocalClickCounts((prev) => {
+        const next = { ...prev, [product.title]: (prev[product.title] || 0) + 1 };
+        try {
+          localStorage.setItem('hub_click_counts_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+
+      const now = new Date();
+      addLog('info', `บันทึกการกด "${clickType}": ${product.title}`, `ปลายทาง: ${targetUrl}`);
+
+      // 2. Dispatch real POST (JSON) to Google Apps Script Webhook
+      const result = await postToAppsScriptWebhook(
+        {
+          action: 'log_click',
+          type: 'click',
+          timestamp: now.toISOString(),
+          date: formatThaiTimestamp(now),
+          itemId: product.id,
+          itemTitle: product.title,
+          category: catLabel,
+          clickType,
+          targetUrl,
+          spreadsheetId: activeSpreadsheetId || GLOBAL_DEFAULT_SPREADSHEET_ID,
+          sheetTitle: 'Click Logs',
+        },
+        customAppsScriptUrl || undefined
+      );
+
+      if (result.ok) {
+        addLog('success', `บันทึกสถิติลง Google Sheets สำเร็จ (${clickType})`, product.title);
+        pushToast(
+          'success',
+          `บันทึกสถิติ "${clickType}" สำเร็จ`,
+          `${product.title} — ส่งข้อมูลไปยัง Google Sheets แล้ว`
+        );
+      } else if (result.mode === 'unconfigured') {
+        pushToast(
+          'info',
+          `เปิดลิงก์ในแท็บใหม่แล้ว (${clickType})`,
+          'ตั้งค่า APPS_SCRIPT_URL ในหน้าสนับสนุนเพื่อบันทึกสถิติลง Google Sheets'
+        );
       } else {
-        alert(`⚠️ ลิงก์ดาวน์โหลดไม่ถูกต้อง หรือไฟล์นี้เป็นแบบระบบจองชมล่วงหน้า ขออภัยในความไม่สะดวก!`);
+        addLog('warning', `ส่งข้อมูลสถิติไม่สำเร็จ: ${result.message}`);
+        pushToast('warning', 'เปิดลิงก์แล้ว แต่บันทึกสถิติไม่สำเร็จ', result.message);
       }
-    } else {
-      // Show restricted access popup to lock this download
-      setPendingUnlockProduct(product);
-      setClickedSponsors([]);
-      setPaymentTxId('');
-      setUnlockVipCode('');
-      setUploadedSlipUrl(null);
-      setShowVipCodeSuccess(null);
-      setAiVerificationLogs([]);
-      setActiveUnlockTab('Sponsors');
-      addLog('warning', `ต้องการการปลดล็อก: ไฟล์ "${product.title}" ยังไม่ได้ถูกปลดล็อกสำหรับสิทธิ์เข้าถึงของคุณ`, `กรุณาเลือกช่องทางปลดล็อกผ่านสปอนเซอร์หรือจ่ายค่าน้ำชา`);
+    },
+    [activeSpreadsheetId, customAppsScriptUrl, addLog, pushToast]
+  );
+
+  // Real POST (JSON) Webhook: Submit Donation / Tea Fee Log to Google Sheets
+  const handleDonationSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanName = donorName.trim();
+    const numericAmount = parseFloat(donationAmount);
+
+    if (!cleanName) {
+      pushToast('warning', 'กรุณาระบุชื่อผู้สนับสนุนหรือนามแฝง', 'ข้อมูลชื่อจำเป็นสำหรับการบันทึกในตาราง');
+      return;
+    }
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      pushToast('warning', 'กรุณาระบุจำนวนเงินที่ถูกต้อง', 'จำนวนเงินต้องมากกว่า 0 บาท');
+      return;
+    }
+
+    setIsSubmittingDonation(true);
+    const now = new Date();
+    const formattedDate = formatThaiTimestamp(now);
+    const amountText = `${numericAmount.toLocaleString()} บาท`;
+    const cleanMessage = donationMessage.trim() || 'ร่วมสนับสนุนค่าเซิร์ฟเวอร์และพัฒนาเครื่องมือฟรี';
+    const cleanRef = donationReference.trim();
+
+    try {
+      const result = await postToAppsScriptWebhook(
+        {
+          action: 'log_donation',
+          type: 'donation',
+          timestamp: now.toISOString(),
+          date: formattedDate,
+          donorName: cleanName,
+          amount: numericAmount,
+          amountText,
+          reference: cleanRef || undefined,
+          message: cleanMessage,
+          spreadsheetId: activeSpreadsheetId || GLOBAL_DEFAULT_SPREADSHEET_ID,
+          sheetTitle: 'Donation Logs',
+        },
+        customAppsScriptUrl || undefined
+      );
+
+      const newEntry = {
+        name: cleanName,
+        amount: amountText,
+        date: formattedDate,
+        message: cleanMessage,
+        reference: cleanRef,
+      };
+
+      setSubmittedDonations((prev) => {
+        const next = [newEntry, ...prev].slice(0, 50);
+        try {
+          localStorage.setItem('hub_submitted_donations_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+
+      if (result.ok) {
+        addLog('success', `บันทึกข้อมูลสนับสนุนลง Google Sheets สำเร็จ: ${cleanName} (${amountText})`);
+        pushToast(
+          'success',
+          'บันทึกข้อมูลการสนับสนุนสำเร็จ!',
+          `ขอบคุณคุณ ${cleanName} (${amountText}) ข้อมูลถูกส่งไปยัง Google Sheets เรียบร้อยแล้ว`
+        );
+      } else if (result.mode === 'unconfigured') {
+        pushToast(
+          'warning',
+          'บันทึกข้อมูลไว้ในเครื่องแล้ว (ยังไม่ได้ตั้งค่า Webhook)',
+          'กรุณาวาง Google Apps Script Web App URL ในช่องตั้งค่าด้านล่างเพื่อส่งเข้า Google Sheets จริง'
+        );
+      } else {
+        addLog('error', `ส่งข้อมูลสนับสนุนไปยัง Google Sheets ล้มเหลว: ${result.message}`);
+        pushToast('error', 'ไม่สามารถส่งข้อมูลไปยัง Google Sheets ได้', result.message);
+      }
+
+      setDonorName('');
+      setDonationAmount('50');
+      setDonationReference('');
+      setDonationMessage('');
+    } finally {
+      setIsSubmittingDonation(false);
     }
   };
 
-  const triggerAiOcrScanning = (fileName: string) => {
-    setIsVerifyingPayment(true);
-    setAiVerificationLogs([]);
-    setShowVipCodeSuccess(null);
-
-    const logMessages = [
-      `[AI Verification Agent] 📂 เคลื่อนย้ายและทำความสะอาดสลิปสำเร็จเพื่อเตรียมตรวจสอบ: "${fileName}"`,
-      `[AI Metadata Engine] 📐 ข้อมูลภาพสลิป: กว้าง 1080px สูง 1920px (แอปพลิเคชัน TrueMoney Wallet)`,
-      `[AI OCR Core] 🔍 เริ่มต้นการสแกนค้นหาสัญลักษณ์ตัวหนังสือและตัวเลขผ่าน Deep Convolutional Neural Network...`,
-      `[AI Account Matcher] 👤 พบชื่อบัญชีผู้รับเงินปลายทาง: "ไวพจน์ โสมภา" (ถูกต้องตรงตามสัญญาสปอนเซอร์หลัก)`,
-      `[AI Funds Valuator] 💰 จำนวนเงินในสลิป: ถอดรหัสได้ยอด "${teaFeeAmount} บาท" ถ้วน (ตรงกับข้อตกลงจัดสนับสนุน)`,
-      `[AI Anti-Fraud Log] 🔒 รายการยืนยันสลิปสำเร็จ: ตรวจสอบความเข้มข้นลายน้ำและเวลาทำรายการเรียบร้อย`,
-      `[AI Success Engine] ✅ ผลการตรวจสอบ: สลิปนี้มีสถานะ ชำระเงินจริง สามารถมอบสิทธิ์รหัสผ่าน VIP ได้ทันที`
-    ];
-
-    let currentStep = 0;
-    const timer = setInterval(() => {
-      if (currentStep < logMessages.length) {
-        setAiVerificationLogs(prev => [...prev, logMessages[currentStep]]);
-        currentStep++;
-      } else {
-        clearInterval(timer);
-        setIsVerifyingPayment(false);
-        setShowVipCodeSuccess("Noina2024");
-        addLog('success', 'AI ตรวจสอบภาพสลิปสำเร็จ!', `ค่าน้ำชาจำนวนยอด ${teaFeeAmount} บาท ยืนยันรหัส VIP คีย์: "Noina2024"`);
-      }
-    }, 400);
+  // Save Webhook URL quickly from the Donate / Webhook Settings panel
+  const handleQuickSaveWebhookUrl = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = webhookUrlDraft.trim();
+    if (trimmed && !trimmed.startsWith('https://')) {
+      pushToast('error', 'รูปแบบลิงก์ไม่ถูกต้อง', 'Google Apps Script Web App URL ต้องขึ้นต้นด้วย https://');
+      return;
+    }
+    saveAppsScriptUrl(trimmed);
+    setCustomAppsScriptUrl(trimmed || APPS_SCRIPT_URL);
+    pushToast(
+      'success',
+      'บันทึก Google Apps Script URL เรียบร้อย',
+      trimmed ? 'ระบบพร้อมส่งข้อมูลแบบ POST (JSON) ไปยังสคริปต์ของคุณแล้ว' : 'รีเซ็ตกลับไปใช้ค่าเริ่มต้นแล้ว'
+    );
   };
 
-  const handleUnlockSuccess = (product: HubItem, method: string) => {
-    setUnlockedProductIds((prev) => {
-      if (prev.includes(product.id)) return prev;
-      return [...prev, product.id];
-    });
-    addLog('success', `ปลดล็อกเสร็จสมบูรณ์! 🎉`, `ปลดล็อกสิทธิ์เข้าชมและดาวน์โหลดสำหรับ "${product.title}" ถาวรสำเร็จผ่านวิถี: ${method}`);
-    setPendingUnlockProduct(null);
-    
-    // Auto initiate actual download/watch after unblocking
-    const cleanUrl = extractCleanUrl(product.downloadUrl);
-    if (product.isVideo && product.videoEmbedUrl) {
-      setSelectedProduct(product);
-    } else if (cleanUrl && cleanUrl !== '#' && (cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://'))) {
-      window.open(cleanUrl, '_blank');
-    } else if (product.videoEmbedUrl) {
-      setSelectedProduct(product);
-    } else {
-      alert(`🎉 ระบบสะสมสิทธิ์ปลดล็อกสมบูรณ์แล้ว! มาร์เก็ตเพลสยินดีต้อนรับ แต่ดูเหมือนลิงก์ดาวน์โหลดจะไม่ถูกต้องหรือเป็นหน้าเตรียมจอง`);
+  const handleCopyWebhookTemplate = async () => {
+    try {
+      await navigator.clipboard.writeText(APPS_SCRIPT_WEBHOOK_TEMPLATE);
+      setWebhookCopied(true);
+      pushToast('success', 'คัดลอกโค้ด Google Apps Script แล้ว', 'นำไปวางใน Extensions > Apps Script และ Deploy เป็น Web App');
+      window.setTimeout(() => setWebhookCopied(false), 2500);
+    } catch {
+      pushToast('warning', 'ไม่สามารถคัดลอกอัตโนมัติได้', 'กรุณาคลิกเลือกโค้ดในกล่องและกด Ctrl+C');
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#070b13] text-gray-100 flex flex-col font-sans selection:bg-amber-500 selection:text-black">
-      {/* Upper Announcement Marquee */}
-      <div className="bg-gradient-to-r from-amber-600 to-amber-500 text-black py-2.5 px-4 text-xs font-semibold select-none flex items-center justify-between shadow-xl">
-        <div className="flex items-center gap-2 overflow-hidden whitespace-nowrap">
-          <span className="bg-black text-[#f59e0b] px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0">
-            ประกาศสำคัญ
-          </span>
-          <span className="truncate tracking-wide animate-pulse">
-            🔥 สนับสนุนค่าน้ำชาผู้พัฒนา 10-20 บาท บายพาสสปีดโหลดตรง และขอเพิ่มบอท EA ฟรีได้ทันใจ! (สแกนไวรัสปลอดภัย 100% ปราศจากมัลแวร์แถมคอร์สสอนฟรี)
-          </span>
-        </div>
-        <div className="hidden md:flex items-center gap-1.5 shrink-0 text-[11px] font-bold">
-          <Globe className="w-3.5 h-3.5" />
-          <span>เชื่อมต่ออัปเดตสถานะแบบสด ผ่าน Google Sheets v4 API</span>
-        </div>
-      </div>
-
-      {/* Main Beautiful Dashboard Navigation Logo Header */}
-      <header className="bg-[#0b101d] border-b border-gray-800 sticky top-0 z-40 shadow-xl backdrop-blur-md bg-opacity-95">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col md:flex-row items-center justify-between gap-4">
-          
+    <div className="min-h-screen bg-[#070b13] text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-slate-950">
+      {/* Main Header & Navigation */}
+      <header className="bg-[#0b101c]/95 border-b border-slate-800/80 sticky top-0 z-40 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col lg:flex-row items-center justify-between gap-3.5">
           {/* Brand Logo Group */}
-          <div className="flex items-center gap-3.5 select-none cursor-pointer" onClick={() => { setActiveTab('Home'); setSearchQuery(''); }}>
-            <div className="w-11 h-11 bg-amber-500 rounded-xl flex items-center justify-center font-black text-black text-xl shadow-lg shadow-amber-500/10 ring-2 ring-amber-400/20 transform hover:scale-105 transition-all">
-              HF
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('Home');
+              setSearchQuery('');
+              setSelectedSubcat('All');
+            }}
+            className="flex items-center gap-3 text-left cursor-pointer group shrink-0 bg-transparent border-none p-0"
+          >
+            <div className="w-10 h-10 bg-amber-500 rounded-xl flex items-center justify-center font-black text-slate-950 text-lg tracking-tight group-hover:bg-amber-400 transition-colors">
+              AH
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight text-white font-sans">
-                  HUB <span className="text-amber-500">FREE</span>
+                <h1 className="text-lg font-bold tracking-tight text-white">
+                  All-in-One <span className="text-amber-400">Hub</span>
                 </h1>
-                <span className="text-[9px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.3 rounded-full font-bold uppercase tracking-wider">
-                  Live DB
-                </span>
               </div>
-              <p className="text-[11px] text-gray-400">
-                พอร์ทัลแจกใหญ่ หนังพรีเมี่ยมฟรี โปรแกรมสามัญ และบอทเทรด Forex EA
+              <p className="text-[11px] text-slate-400 leading-tight">
+                คลัง Freeware &amp; Open Source, เครื่องมือเทรด Forex/Gold และสื่อความบันเทิง
               </p>
             </div>
-          </div>
+          </button>
 
-          {/* Core Navigation Panels */}
-          <nav className="flex items-center gap-1.5 bg-gray-950 p-1.5 rounded-xl border border-gray-800 max-w-full overflow-x-auto whitespace-nowrap">
+          {/* 3 Main Categories + Home + Support Navigation */}
+          <nav
+            aria-label="เมนูหมวดหมู่หลัก"
+            className="flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-800/90 max-w-full overflow-x-auto whitespace-nowrap"
+          >
             <button
+              type="button"
               onClick={() => setActiveTab('Home')}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all ${
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                 activeTab === 'Home'
-                  ? 'bg-amber-500 text-black font-bold shadow-md shadow-amber-500/10'
-                  : 'text-gray-400 hover:text-white hover:bg-gray-900'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              ทั้งหมด (Home)
-            </button>
-            <button
-              onClick={() => setActiveTab('Movies')}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all ${
-                activeTab === 'Movies'
-                  ? 'bg-amber-500 text-black font-bold shadow-md shadow-amber-500/10'
-                  : 'text-gray-400 hover:text-white hover:bg-gray-900'
-              }`}
-            >
-              ดูหนังฟรี (24-hds)
-            </button>
-            <button
-              onClick={() => setActiveTab('Software')}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all ${
-                activeTab === 'Software'
-                  ? 'bg-amber-500 text-black font-bold shadow-md shadow-amber-500/10'
-                  : 'text-gray-400 hover:text-white hover:bg-gray-900'
-              }`}
-            >
-              โหลดซอฟต์แวร์
-            </button>
-            <button
-              onClick={() => setActiveTab('Forex EA')}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all ${
-                activeTab === 'Forex EA'
-                  ? 'bg-amber-500 text-black font-bold shadow-md shadow-amber-500/10'
-                  : 'text-gray-400 hover:text-white hover:bg-gray-900'
-              }`}
-            >
-              บอท Forex EA
-            </button>
-            <button
-              onClick={() => setActiveTab('Donate')}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all flex items-center gap-1 ${
-                activeTab === 'Donate'
-                  ? 'bg-amber-500 text-black font-bold shadow-md shadow-amber-500/10'
-                  : 'text-gray-400 hover:text-white hover:bg-gray-900'
-              }`}
-            >
-              <Heart className="w-3.5 h-3.5" />
-              วิธีใช้ & ค่าน้ำชา
-            </button>
-            {isAdminMode && (
-              <button
-                onClick={() => setActiveTab('SheetsConfig')}
-                className={`px-4 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all flex items-center gap-1.5 ${
-                  activeTab === 'SheetsConfig'
-                    ? 'bg-indigo-600 text-white font-bold shadow-md shadow-indigo-600/20'
-                    : 'text-[#4f46e5] font-bold hover:bg-indigo-950/40 bg-indigo-950/15 border border-indigo-950'
+              <span>ทั้งหมด</span>
+              <span
+                className={`font-mono tabular-nums text-[10px] ${
+                  activeTab === 'Home' ? 'text-slate-900/80' : 'text-slate-500'
                 }`}
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                เชื่อม Google Sheets
+                {categoryCounts.All}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('Software')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === 'Software'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>คลังซอฟต์แวร์</span>
+              <span
+                className={`font-mono tabular-nums text-[10px] ${
+                  activeTab === 'Software' ? 'text-slate-900/80' : 'text-slate-500'
+                }`}
+              >
+                {categoryCounts.Software}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('Trading')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === 'Trading'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              <span>เครื่องมือ &amp; บอทเทรด</span>
+              <span
+                className={`font-mono tabular-nums text-[10px] ${
+                  activeTab === 'Trading' ? 'text-slate-900/80' : 'text-slate-500'
+                }`}
+              >
+                {categoryCounts.Trading}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('Entertainment')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === 'Entertainment'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <Play className="w-3.5 h-3.5 shrink-0" />
+              <span>ศูนย์รวมความบันเทิง</span>
+              <span
+                className={`font-mono tabular-nums text-[10px] ${
+                  activeTab === 'Entertainment' ? 'text-slate-900/80' : 'text-slate-500'
+                }`}
+              >
+                {categoryCounts.Entertainment}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('Donate')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === 'Donate'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <Heart className="w-3.5 h-3.5 shrink-0" />
+              <span>สนับสนุน &amp; ตั้งค่า Webhook</span>
+            </button>
+
+            {isAdminMode && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('SheetsConfig')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                  activeTab === 'SheetsConfig'
+                    ? 'bg-indigo-600 text-white font-bold'
+                    : 'text-indigo-400 hover:text-white hover:bg-indigo-950/50 border border-indigo-900/60'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                <span>จัดการ Google Sheets</span>
               </button>
             )}
           </nav>
@@ -3025,717 +2864,475 @@ export default function App() {
       </header>
 
       {/* Primary Dashboard Container */}
-      <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 space-y-8">
-        
-        {/* Conditional warning regarding Sandbox/Cloud modes */}
+      <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {/* Admin Cloud/Sandbox quick bar */}
         {isAdminMode && activeTab !== 'SheetsConfig' && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 px-4 bg-gray-950 border border-gray-800 rounded-xl text-xs text-gray-400 shadow-inner">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-[#0b101c] border border-slate-800 rounded-xl text-xs text-slate-400">
             <div className="flex items-center gap-2">
-              <span className={`w-2 h-2 rounded-full ${isCloudMode ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'}`} />
+              <Database className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
-                แหล่งนำเข้าข้อมูลสินค้าขณะนี้: 
-                <strong className={isCloudMode ? 'text-emerald-400 ml-1' : 'text-amber-400 ml-1'}>
-                  {isCloudMode ? `Google Sheets คลาวด์สด (${activeSpreadsheetName || 'ไฟล์ดั้งเดิม'})` : 'โหมด Sandbox แซนด์บอกซ์ออฟไลน์ (แก้ไขโครงสร้างได้ฉับไวในแถบแอดมิน)'}
+                แหล่งข้อมูลฐานข้อมูลปัจจุบัน:
+                <strong className={isCloudMode ? 'text-emerald-400 ml-1.5' : 'text-amber-400 ml-1.5'}>
+                  {isCloudMode
+                    ? `Google Sheets ออนไลน์ (${activeSpreadsheetName || 'ฐานข้อมูลหลัก'})`
+                    : 'ฐานข้อมูลตัวอย่างภายในแอป (Sandbox)'}
                 </strong>
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-gray-500">หากต้องการแก้ไขสินค้า หรือ เชื่อมต่อบัญชีแอดมิน</span>
-              <button 
-                onClick={() => setActiveTab('SheetsConfig')} 
-                className="bg-gray-900 hover:bg-gray-800 text-amber-500 hover:text-white px-3 py-1 rounded text-[10px] font-bold uppercase tracking-wider border border-gray-800 cursor-pointer"
-              >
-                จัดการฐานข้อมูลชีต
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('SheetsConfig')}
+              className="bg-slate-900 hover:bg-slate-800 text-amber-400 hover:text-white px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-slate-800 cursor-pointer transition-colors"
+            >
+              จัดการฐานข้อมูล Google Sheets
+            </button>
           </div>
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* VIEW 1: LANDING MAIN CATALOG VIEW (Home, Movies, Software, EA) */}
+        {/* VIEW 1: CATALOG VIEW (Home, Software, Trading, Entertainment) */}
         {/* ------------------------------------------------------------- */}
         {activeTab !== 'Donate' && activeTab !== 'SheetsConfig' && (
-          <div className="space-y-8 animate-fadeIn" id="catalog-view">
-            
-            {/* Worksheets tabs options selector if Google Spreadsheet has multiple tabs */}
+          <div className="space-y-6" id="catalog-view">
+            {/* Worksheets switcher if connected Google Sheet has multiple tabs */}
             {worksheets.length > 1 && (
-              <div className="bg-[#0b101c] p-4 rounded-2xl border border-gray-800 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xl select-none">
-                <div className="space-y-0.5 text-center sm:text-left">
-                  <div className="flex items-center justify-center sm:justify-start gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
-                    <span className="text-xs font-bold text-gray-200 font-sans">
-                      สลับหน้าแผ่นงาน (Worksheet):
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-gray-400">
-                    กำลังแสดงข้อมูลจากแผ่นงาน <strong className="text-amber-500">"{activeWorksheet}"</strong> คลิกปุ่มด้านขวาเพื่อดึงข้อมูลจากแผ่นอื่นได้เลย!
+              <div className="bg-[#0b101c] px-4 py-3.5 rounded-2xl border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div className="text-center sm:text-left">
+                  <span className="text-xs font-bold text-slate-200 block">
+                    เลือกแผ่นงานฐานข้อมูล (Worksheet)
+                  </span>
+                  <p className="text-[11px] text-slate-400">
+                    กำลังแสดงข้อมูลจากแผ่นงาน <strong className="text-amber-400">"{activeWorksheet}"</strong>
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5 bg-black/50 border border-gray-850 p-1.5 rounded-xl max-w-full overflow-x-auto">
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-950 border border-slate-800 p-1 rounded-xl max-w-full overflow-x-auto">
                   {worksheets.map((w, i) => (
                     <button
                       key={i}
+                      type="button"
                       onClick={() => handleTabChange(w.title)}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
                         activeWorksheet === w.title
-                          ? 'bg-amber-500 text-black font-black shadow-lg shadow-amber-500/10'
-                          : 'text-gray-400 hover:text-white hover:bg-gray-900'
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-900'
                       }`}
                     >
-                      <span>📄</span>
-                      <span>{w.title}</span>
+                      {w.title}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-            
-            {/* Search Box & Simple Filter Header */}
-            <div className="bg-[#0b101c] p-5 rounded-2xl border border-gray-800 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
-              <div className="space-y-1 text-center md:text-left">
-                <h2 className="text-lg font-bold text-white tracking-tight">ค้นหารายการพรีเมียมทั้งหมด</h2>
-                <p className="text-xs text-gray-400">กรองและค้นหาซอฟต์แวร์ คีย์บอท หรือลิสต์ดูหนังฟรี อัปเดตข้อมูลแถวสดทันใจจาก Google Sheets</p>
+
+            {/* INTERACTIVE TRADING CALCULATOR — Top of Trading Tab */}
+            {activeTab === 'Trading' && <TradingCalculator />}
+
+            {/* Search & Section Header Bar */}
+            <div className="bg-[#0b101c] p-5 rounded-2xl border border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h2 className="text-lg font-bold text-white tracking-tight">
+                  {activeTab === 'Home' && 'ศูนย์รวมซอฟต์แวร์ เครื่องมือเทรด และความบันเทิง'}
+                  {activeTab === 'Software' && 'คลังซอฟต์แวร์ (Freeware & Open Source)'}
+                  {activeTab === 'Trading' && 'คลังเครื่องมือช่วยเทรด & บอท EA (MT4 / MT5 / TradingView)'}
+                  {activeTab === 'Entertainment' && 'ศูนย์รวมความบันเทิงและสื่อส่วนตัว'}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {activeTab === 'Home' &&
+                    'คัดสรรโปรแกรม Open Source ถูกลิขสิทธิ์ เครื่องมือวิเคราะห์ตลาด Forex/Gold และลิงก์สื่อความบันเทิงคุณภาพ'}
+                  {activeTab === 'Software' &&
+                    'ดาวน์โหลดซอฟต์แวร์ใช้งานฟรีและโอเพนซอร์สจากแหล่งผู้พัฒนาทางการโดยตรง'}
+                  {activeTab === 'Trading' &&
+                    'รวม EA, อินดิเคเตอร์ และสคริปต์ช่วยบริหารความเสี่ยงสำหรับเทรดเดอร์สาย Forex และทองคำ (XAUUSD)'}
+                  {activeTab === 'Entertainment' &&
+                    'รวมลิงก์ภาพยนตร์สั้น Open Movie สารคดี แอนิเมชัน และเพลย์ลิสต์เพลงผ่อนคลายที่เปิดดูได้ทันที'}
+                </p>
               </div>
-              <div className="relative w-full md:w-96">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 w-4.5 h-4.5" />
+              <div className="relative w-full md:w-96 shrink-0">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4" />
                 <input
                   type="text"
-                  placeholder="ค้นหาชื่อหนังสือ, ซอฟต์แวร์, คีย์, EA..."
+                  placeholder="ค้นหาชื่อรายการ, โปรแกรม, EA หรือหมวดหมู่..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-[#070b13] border border-gray-800 text-white rounded-xl py-2.5 pl-10 pr-4 text-xs focus:outline-none focus:border-amber-500 transition-all font-sans"
+                  className="w-full bg-[#070b13] border border-slate-800 text-white rounded-xl py-2.5 pl-10 pr-16 text-xs focus:outline-none focus:border-amber-500 transition-colors"
                 />
                 {searchQuery && (
                   <button
+                    type="button"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white font-sans px-1.5 py-0.5 rounded uppercase"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white px-2 py-0.5 rounded-md cursor-pointer"
                   >
-                    ล้างคีย์
+                    ล้างคำ
                   </button>
                 )}
               </div>
             </div>
 
-            {/* 💡 EXCITING ADDITION: MOVIES COMPREHENSIVE SUBCATEGORIES GRID */}
-            {activeTab === 'Movies' && (
-              <div className="bg-[#0b101c] p-6 rounded-3xl border border-gray-800 space-y-6 shadow-2xl animate-scaleUp text-left" id="movies-subcategories-panel">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-850 pb-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
-                      <h3 className="text-sm font-extrabold uppercase tracking-widest text-[#f43f5e] font-sans">
-                        หมวดหมู่ย่อยเว็บดูหนังฟรี (Movies & Series Sub-Categories)
-                      </h3>
-                    </div>
-                    <p className="text-[11px] text-gray-400 font-light">
-                      สลับคลิกฟิลเตอร์เพื่อเจาะลึกดูประเภทหนังออนไลน์ หนังใหม่ปีล่าสุด หรือซีรี่ส์ยอดนิยม พร้อมระบบตรวจนับอัตโนมัติ
-                    </p>
-                  </div>
-                  {selectedMovieSubcat !== 'All' && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMovieSubcat('All')}
-                      className="text-xs bg-rose-600/10 hover:bg-rose-600/25 border border-rose-500/20 text-rose-400 px-3.5 py-1.5 rounded-xl font-bold cursor-pointer transition-all self-start sm:self-center"
-                    >
-                      ล้างฟิลเตอร์ย่อย (แสดงทั้งหมด)
-                    </button>
-                  )}
-                </div>
-
-                {/* Grid of Round Badges matching the movie look with spectacular neon colors */}
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-9 gap-y-6 gap-x-4 justify-items-center py-2" id="movies-subcategories-round-grid">
-                  {MOVIE_SUBCATEGORIES.map((subcat) => {
-                    const isSelected = selectedMovieSubcat === subcat.id;
-                    const count = movieSubcatCounts[subcat.id] || 0;
+            {/* Compact Segmented Sub-Category Filter Bar (Consolidated per Main Category) */}
+            {activeSubcategories.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0b101c] px-4 py-3 rounded-2xl border border-slate-800">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeSubcategories.map((subcat) => {
+                    const isSelected = selectedSubcat === subcat.id;
+                    const count = activeSubcatCounts[subcat.id] || 0;
                     const IconComponent = subcat.icon;
-
                     return (
                       <button
                         key={subcat.id}
                         type="button"
-                        onClick={() => setSelectedMovieSubcat(subcat.id)}
-                        className="group flex flex-col items-center gap-2.5 w-full max-w-[100px] outline-none border-none bg-transparent cursor-pointer transition-all text-center"
+                        onClick={() => setSelectedSubcat(subcat.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                          isSelected
+                            ? 'bg-amber-500 text-slate-950 font-bold'
+                            : 'bg-slate-950/80 text-slate-300 hover:text-white hover:bg-slate-900 border border-slate-800/80'
+                        }`}
                       >
-                        {/* Circle badge container */}
-                        <div
-                          className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center transition-all duration-300 transform select-none ${subcat.shadowGlow} ${
-                            isSelected
-                              ? 'scale-110 shadow-lg ring-4 ring-rose-500 ring-offset-4 ring-offset-[#0b101c]'
-                              : 'hover:scale-105 active:scale-95 shadow-md hover:brightness-110'
+                        <IconComponent className="w-3.5 h-3.5 shrink-0" />
+                        <span>{subcat.name}</span>
+                        <span
+                          className={`font-mono tabular-nums text-[11px] ${
+                            isSelected ? 'text-slate-900/80' : 'text-slate-500'
                           }`}
-                          style={{
-                            background: isSelected
-                              ? `radial-gradient(circle, ${subcat.color}dd 0%, ${subcat.color}ff 100%)`
-                              : `radial-gradient(circle, ${subcat.color}9c 0%, ${subcat.color}bf 100%)`,
-                          }}
                         >
-                          {/* Circle Long Shadow Decor Inside */}
-                          <div className="absolute inset-0 rounded-full bg-black/5 opacity-10 pointer-events-none transform translate-x-2 translate-y-2 blur-[1px]" />
-                          
-                          {/* Inner shine */}
-                          <div className="absolute inset-0.5 rounded-full bg-gradient-to-tr from-white/0 via-white/5 to-white/20 pointer-events-none" />
-
-                          {/* Icon component */}
-                          <IconComponent
-                            className={`w-7 h-7 sm:w-9 sm:h-9 transition-transform duration-300 ${
-                              isSelected ? 'animate-bounce scale-105' : 'group-hover:rotate-12'
-                            }`}
-                            style={{
-                              color: '#ffffff',
-                              filter: 'drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.35))'
-                            }}
-                          />
-
-                          {/* Floating active crown marker */}
-                          {isSelected && (
-                            <div className="absolute -top-1.5 -right-1 bg-amber-400 text-black rounded-full p-1.5 border border-[#0d1421] shadow-md">
-                              <CheckCircle2 className="w-2.5 h-2.5 font-bold animate-pulse" />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Caption & count underneath */}
-                        <div className="space-y-0.5">
-                          <p className={`text-xs font-bold leading-tight font-sans transition-all duration-200 ${
-                            isSelected ? 'text-[#f43f5e] font-black scale-102' : 'text-gray-200 group-hover:text-white'
-                          }`}>
-                            {subcat.name}
-                          </p>
-                          <p className={`font-mono text-[9px] font-semibold transition-all ${
-                            isSelected ? 'text-rose-450 font-extrabold' : 'text-gray-500 group-hover:text-gray-400'
-                          }`}>
-                            ({count})
-                          </p>
-                        </div>
+                          ({count})
+                        </span>
                       </button>
                     );
                   })}
                 </div>
+                {selectedSubcat !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubcat('All')}
+                    className="text-xs text-amber-400 hover:text-amber-300 font-semibold cursor-pointer"
+                  >
+                    แสดงทั้งหมดในหมวดนี้
+                  </button>
+                )}
               </div>
             )}
 
-            {/* 💡 EXCITING ADDITION: SOFTWARE COMPREHENSIVE SUBCATEGORIES GRID */}
-            {activeTab === 'Software' && (
-              <div className="bg-[#0b101c] p-6 rounded-3xl border border-gray-800 space-y-6 shadow-2xl animate-scaleUp text-left" id="software-subcategories-panel">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-850 pb-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-pulse" />
-                      <h3 className="text-sm font-extrabold uppercase tracking-widest text-[#ff5722] font-sans">
-                        หมวดหมู่ย่อยคลังซอฟต์แวร์เสรี (Software Sub-Categories)
-                      </h3>
-                    </div>
-                    <p className="text-[11px] text-gray-400 font-light">
-                      สลับคลิกฟิลเตอร์เพื่อเจาะลึกดูสินค้าและซอฟต์แวร์เฉพาะสายดั้งเดิม พร้อมเช็คผลนับรวมอัตโนมัติตรงตัวตามระบุ
-                    </p>
-                  </div>
-                  {selectedSoftwareSubcat !== 'All' && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSoftwareSubcat('All')}
-                      className="text-xs bg-orange-600/10 hover:bg-orange-600/25 border border-orange-500/20 text-orange-400 px-3.5 py-1.5 rounded-xl font-bold cursor-pointer transition-all self-start sm:self-center"
-                    >
-                      ล้างฟิลเตอร์ย่อย (แสดงทั้งหมด)
-                    </button>
-                  )}
-                </div>
-
-                {/* Grid of Round Badges matching user's reference image */}
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-9 gap-y-6 gap-x-4 justify-items-center py-2" id="subcategories-round-grid">
-                  {SOFTWARE_SUBCATEGORIES.map((subcat) => {
-                    const isSelected = selectedSoftwareSubcat === subcat.id;
-                    const count = subcatCounts[subcat.id] || 0;
-                    const IconComponent = subcat.icon;
-
-                    return (
-                      <button
-                        key={subcat.id}
-                        type="button"
-                        onClick={() => setSelectedSoftwareSubcat(subcat.id)}
-                        className="group flex flex-col items-center gap-2.5 w-full max-w-[100px] outline-none border-none bg-transparent cursor-pointer transition-all text-center"
-                      >
-                        {/* Circle badge container */}
-                        <div
-                          className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center transition-all duration-300 transform select-none ${subcat.shadowGlow} ${
-                            isSelected
-                              ? 'scale-110 shadow-lg ring-4 ring-orange-500/80 ring-offset-4 ring-offset-[#0b101c]'
-                              : 'hover:scale-105 active:scale-95 shadow-md hover:brightness-110'
-                          }`}
-                          style={{
-                            background: isSelected
-                              ? `radial-gradient(circle, ${subcat.color}dd 0%, ${subcat.color}ff 100%)`
-                              : `radial-gradient(circle, ${subcat.color}9c 0%, ${subcat.color}bf 100%)`,
-                          }}
-                        >
-                          {/* Circle Long Shadow Decor Inside */}
-                          <div className="absolute inset-0 rounded-full bg-black/5 opacity-10 pointer-events-none transform translate-x-2 translate-y-2 blur-[1px]" />
-                          
-                          {/* Inner shine */}
-                          <div className="absolute inset-0.5 rounded-full bg-gradient-to-tr from-white/0 via-white/5 to-white/20 pointer-events-none" />
-
-                          {/* Icon component */}
-                          <IconComponent
-                            className={`w-7 h-7 sm:w-9 sm:h-9 transition-transform duration-300 ${
-                              isSelected ? 'animate-pulse scale-105' : 'group-hover:rotate-12'
-                            }`}
-                            style={{
-                              color: subcat.id === 'mac' && !isSelected ? '#18181b' : '#ffffff',
-                              filter: 'drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.35))'
-                            }}
-                          />
-
-                          {/* Floating active crown marker */}
-                          {isSelected && (
-                            <div className="absolute -top-1.5 -right-1 bg-amber-400 text-black rounded-full p-1.5 border border-[#0d1421] shadow-md animate-bounce">
-                              <CheckCircle2 className="w-2.5 h-2.5 font-bold animate-ping" />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Caption & count underneath */}
-                        <div className="space-y-0.5">
-                          <p className={`text-xs font-bold leading-tight font-sans transition-all duration-200 ${
-                            isSelected ? 'text-[#ff5c28] font-black scale-102' : 'text-gray-200 group-hover:text-white'
-                          }`}>
-                            {subcat.id === 'All' ? 'ทั้งหมด' : subcat.name}
-                          </p>
-                          <p className={`font-mono text-[9px] font-semibold transition-all ${
-                            isSelected ? 'text-orange-400 font-extrabold' : 'text-gray-500 group-hover:text-gray-400'
-                          }`}>
-                            ({count})
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* 💡 EXCITING ADDITION: FOREX EA COMPREHENSIVE SUBCATEGORIES GRID */}
-            {activeTab === 'Forex EA' && (
-              <div className="bg-[#0b101c] p-6 rounded-3xl border border-gray-800 space-y-6 shadow-2xl animate-scaleUp text-left" id="forex-subcategories-panel">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-850 pb-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                      <h3 className="text-sm font-extrabold uppercase tracking-widest text-[#00e5ff] font-sans">
-                        หมวดหมู่ย่อยระบบเทรดและบอทอัตโนมัติ (Forex Bots & Indicators Sub-Categories)
-                      </h3>
-                    </div>
-                    <p className="text-[11px] text-gray-400 font-light">
-                      สลับคลิกฟิลเตอร์เพื่อเจาะลึกดูประเภทโรบอตผู้ช่วยเทรดหรือระบบสัญญาณคีย์ตัวบ่งชี้ พร้อมสแกนจำนวนรายการอัตโนมัติ
-                    </p>
-                  </div>
-                  {selectedForexSubcat !== 'All' && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedForexSubcat('All')}
-                      className="text-xs bg-cyan-600/10 hover:bg-cyan-600/25 border border-cyan-500/20 text-cyan-400 px-3.5 py-1.5 rounded-xl font-bold cursor-pointer transition-all self-start sm:self-center"
-                    >
-                      ล้างฟิลเตอร์ย่อย (แสดงทั้งหมด)
-                    </button>
-                  )}
-                </div>
-
-                {/* Grid of Round Badges matching the Forex Neo layout */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-y-6 gap-x-4 justify-items-center py-2" id="forex-subcategories-round-grid">
-                  {FOREX_SUBCATEGORIES.map((subcat) => {
-                    const isSelected = selectedForexSubcat === subcat.id;
-                    const count = forexSubcatCounts[subcat.id] || 0;
-                    const IconComponent = subcat.icon;
-
-                    return (
-                      <button
-                        key={subcat.id}
-                        type="button"
-                        onClick={() => setSelectedForexSubcat(subcat.id)}
-                        className="group flex flex-col items-center gap-2.5 w-full max-w-[125px] outline-none border-none bg-transparent cursor-pointer transition-all text-center"
-                      >
-                        {/* Circle badge container */}
-                        <div
-                          className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center transition-all duration-300 transform select-none ${subcat.shadowGlow} ${
-                            isSelected
-                              ? 'scale-110 shadow-lg ring-4 ring-cyan-400 ring-offset-4 ring-offset-[#0b101c]'
-                              : 'hover:scale-105 active:scale-95 shadow-md hover:brightness-110'
-                          }`}
-                          style={{
-                            background: isSelected
-                              ? `radial-gradient(circle, ${subcat.color}dd 0%, ${subcat.color}ff 100%)`
-                              : `radial-gradient(circle, ${subcat.color}9c 0%, ${subcat.color}bf 100%)`,
-                          }}
-                        >
-                          {/* Circle Long Shadow Decor Inside */}
-                          <div className="absolute inset-0 rounded-full bg-black/5 opacity-10 pointer-events-none transform translate-x-2 translate-y-2 blur-[1px]" />
-                          
-                          {/* Inner shine */}
-                          <div className="absolute inset-0.5 rounded-full bg-gradient-to-tr from-white/0 via-white/5 to-white/20 pointer-events-none" />
-
-                          {/* Icon component */}
-                          <IconComponent
-                            className={`w-7 h-7 sm:w-9 sm:h-9 transition-transform duration-300 ${
-                              isSelected ? 'animate-bounce scale-105' : 'group-hover:rotate-12'
-                            }`}
-                            style={{
-                              color: '#ffffff',
-                              filter: 'drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.35))'
-                            }}
-                          />
-
-                          {/* Floating active check marker */}
-                          {isSelected && (
-                            <div className="absolute -top-1.5 -right-1 bg-amber-400 text-black rounded-full p-1.5 border border-[#0d1421] shadow-md">
-                              <CheckCircle2 className="w-2.5 h-2.5 font-bold animate-pulse" />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Caption & count underneath */}
-                        <div className="space-y-0.5">
-                          <p className={`text-xs font-bold leading-tight font-sans transition-all duration-200 ${
-                            isSelected ? 'text-[#00e5ff] font-black scale-102' : 'text-gray-200 group-hover:text-white'
-                          }`}>
-                            {subcat.id === 'All' ? 'แสดงทั้งหมด' : subcat.name.replace('Forex Robot', 'Robot').replace('Trading Bot', 'Bot').replace('Synthetic Robot', 'Synthetic')}
-                          </p>
-                          <p className={`text-[10px] text-gray-400 leading-normal font-sans`}>
-                            {subcat.thaiName.replace('บอทช่วยเทรดอัตโนมัติบน ', '').replace('บอทเทรดรันผ่านแพลตฟอร์ม ', '').replace('บอทเทรดยอดนิยม', '').replace('เครื่องมือนำสายตาช่วยเทรด ', '')}
-                          </p>
-                          <p className={`font-mono text-[9px] font-semibold transition-all ${
-                            isSelected ? 'text-cyan-400 font-extrabold' : 'text-gray-500 group-hover:text-gray-400'
-                          }`}>
-                            ({count})
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Empty items panel */}
+            {/* Empty Search State */}
             {filteredProducts.length === 0 && (
-              <div className="bg-[#0b101d] text-center p-16 rounded-3xl border border-gray-800 space-y-4">
-                <FolderLock className="w-16 h-16 text-gray-600 mx-auto" />
-                <h3 className="text-lg font-semibold text-white">ไม่พบคลังรายการที่ตรงกับการค้นหา</h3>
-                <p className="text-sm text-gray-400 max-w-md mx-auto">
-                  ไม่พบผลิตภัณฑ์ในคีย์เวิร์ดดังกล่าว หากคุณเป็นผู้ดูแลระบบ กรุณาคลิก เชื่อม Google Sheets เพื่อเพิ่มข้อมูลแถวสินค้าลงในชีตตาราง
+              <div className="bg-[#0b101c] text-center p-14 rounded-2xl border border-slate-800 space-y-3">
+                <FolderLock className="w-12 h-12 text-slate-600 mx-auto" />
+                <h3 className="text-base font-bold text-white">ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา</h3>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  ลองเปลี่ยนคำค้นหา ล้างตัวกรองหมวดหมู่ย่อย หรือตรวจสอบรายการในฐานข้อมูล Google Sheets
                 </p>
                 <button
-                  onClick={() => { setSearchQuery(''); setActiveTab('Home'); }}
-                  className="bg-amber-500 hover:bg-amber-600 text-black text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer"
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedSubcat('All');
+                    setActiveTab('Home');
+                  }}
+                  className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer transition-colors"
                 >
-                  ย้อนกลับสู่หน้าหลัก
+                  กลับสู่รายการทั้งหมด
                 </button>
               </div>
             )}
 
-            {/* HERO Premium Featured Banner (Displays first prominent item) */}
-            {featuredProduct && (
-              <div className="bg-[#121829] rounded-3xl overflow-hidden border border-gray-800 shadow-2xl transition-all hover:border-gray-700 grid grid-cols-1 lg:grid-cols-5" id="hero-showcase">
-                <div className="lg:col-span-3 p-6 sm:p-10 flex flex-col justify-between space-y-6">
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[10px] px-3 py-1 rounded-full font-bold uppercase tracking-wider">
-                        ★ ไอเทมยอดนิยมสัปดาห์นี้
-                      </span>
-                      <span className="bg-gray-900 border border-gray-800 text-gray-300 text-[10px] px-3 py-1 rounded-full font-bold">
-                        หมวดหมู่: {featuredProduct.category}
-                      </span>
-                    </div>
+            {/* Featured Spotlight Card (Page 1 on Home / Software / Entertainment) */}
+            {featuredProduct && (() => {
+              const featCatKey = classifyItemCategory(featuredProduct);
+              const featMeta = CATEGORY_META[featCatKey];
+              const featUrl = resolveItemActionUrl(featuredProduct);
+              const featClicks = getDisplayedClickCount(featuredProduct);
+              return (
+                <div
+                  className="bg-[#0f1626] rounded-2xl overflow-hidden border border-slate-800 hover:border-slate-700 transition-colors grid grid-cols-1 lg:grid-cols-5"
+                  id="hero-showcase"
+                >
+                  <div className="lg:col-span-3 p-6 sm:p-8 flex flex-col justify-between space-y-5">
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2 text-xs text-slate-400">
+                        <span className="text-amber-400 font-semibold">{featMeta.label}</span>
+                        <span>•</span>
+                        <span>รายการแนะนำ</span>
+                        <span>•</span>
+                        <span className="font-mono tabular-nums text-amber-400 flex items-center gap-1">
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                          {featuredProduct.rating}
+                        </span>
+                      </div>
 
-                    <h3 className="text-3xl font-black text-white leading-tight font-sans tracking-tight">
-                      {featuredProduct.title}
-                    </h3>
-                    
-                    <p className="text-sm text-gray-300 leading-relaxed max-w-2xl font-sans font-light">
-                      {getCleanPreviewText(featuredProduct.description)}
-                    </p>
-                  </div>
+                      <h3 className="text-2xl sm:text-3xl font-bold text-white leading-tight tracking-tight">
+                        {featuredProduct.title}
+                      </h3>
 
-                  {/* Badges metadata metrics matching user screenshot */}
-                  <div className="bg-gray-950/60 border border-gray-800/80 p-5 rounded-2xl grid grid-cols-3 gap-4 text-center select-none shadow-inner">
-                    <div className="space-y-1">
-                      <span className="text-[10px] text-gray-400 uppercase tracking-wider block">ยอดจองผู้ชม</span>
-                      <p className="text-sm font-bold text-amber-400 flex items-center justify-center gap-1">
-                        <Eye className="w-3.5 h-3.5 block" />
-                        {Number(featuredProduct.views).toLocaleString() || featuredProduct.views} <span className="text-[10px] text-gray-400 font-light">ครั้ง</span>
+                      <p className="text-sm text-slate-300 leading-relaxed max-w-2xl">
+                        {getCleanPreviewText(featuredProduct.description)}
                       </p>
                     </div>
-                    <div className="space-y-1 border-x border-gray-800">
-                      <span className="text-[10px] text-gray-400 uppercase tracking-wider block">ยอดดาวน์โหลด</span>
-                      <p className="text-sm font-bold text-emerald-400 flex items-center justify-center gap-1">
-                        <Download className="w-3.5 h-3.5 block" />
-                        {Number(featuredProduct.downloads).toLocaleString() || featuredProduct.downloads} <span className="text-[10px] text-gray-400 font-light">ครั้ง</span>
-                      </p>
-                    </div>
-                    <div className="space-y-1">
-                      <span className="text-[10px] text-gray-400 uppercase tracking-wider block">ขนาดไฟล์สินค้า</span>
-                      <p className="text-sm font-bold text-indigo-400">
-                        {featuredProduct.fileSize}
-                      </p>
-                    </div>
-                  </div>
 
-                  {/* Actions to open details */}
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      onClick={() => {
-                        if (unlockedProductIds.includes(featuredProduct.id)) {
-                          setSelectedProduct(featuredProduct);
-                        } else {
-                          triggerDownloadAction(featuredProduct);
-                        }
-                      }}
-                      className="bg-amber-500 hover:bg-amber-600 text-black text-xs font-black shadow-lg shadow-amber-500/10 px-6 py-3.5 rounded-xl cursor-pointer flex items-center gap-2 transform active:scale-95 transition-all text-center"
-                    >
-                      {featuredProduct.isVideo || activeTab === 'Movies' ? (
-                        <>
-                          <Play className="w-4 h-4 text-black fill-black" />
-                          {unlockedProductIds.includes(featuredProduct.id) ? 'ดูหนังออนไลน์ทันที' : '🔒 ปลดล็อกเพื่อดูหนังฟรี'}
-                        </>
+                    {/* Clean Key Metrics Row */}
+                    <div className="grid grid-cols-3 gap-3 bg-[#070b13] border border-slate-800/80 p-4 rounded-xl text-center">
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">ยอดเข้าชม</span>
+                        <p className="text-sm font-bold text-slate-200 font-mono tabular-nums mt-0.5">
+                          {(Number(String(featuredProduct.views).replace(/[^0-9]/g, '')) || 0).toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="border-x border-slate-800">
+                        <span className="text-[11px] text-slate-500 block">ยอดใช้งาน / โหลด</span>
+                        <p className="text-sm font-bold text-emerald-400 font-mono tabular-nums mt-0.5">
+                          {featClicks.toLocaleString()}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500 block">ขนาด / รูปแบบ</span>
+                        <p className="text-sm font-bold text-amber-400 mt-0.5 truncate">
+                          {featuredProduct.fileSize}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Primary & Secondary Actions */}
+                    <div className="flex flex-wrap items-center gap-3">
+                      {featUrl ? (
+                        <a
+                          href={featUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => handleTrackItemClick(featuredProduct, featMeta.actionLabel, featUrl)}
+                          className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold px-5 py-3 rounded-xl inline-flex items-center gap-2 transition-colors no-underline"
+                        >
+                          {featCatKey === 'Entertainment' ? (
+                            <Play className="w-4 h-4 fill-slate-950" />
+                          ) : featCatKey === 'Trading' ? (
+                            <Wrench className="w-4 h-4" />
+                          ) : (
+                            <Download className="w-4 h-4" />
+                          )}
+                          <span>{featMeta.actionLabel}</span>
+                          <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                        </a>
                       ) : (
-                        <>
-                          <Plus className="w-4 h-4 text-black font-extrabold" />
-                          ดูรายละเอียดและดาวน์โหลดฟรี
-                        </>
+                        <button
+                          type="button"
+                          disabled
+                          className="bg-slate-800 text-slate-500 text-xs font-bold px-5 py-3 rounded-xl inline-flex items-center gap-2 cursor-not-allowed border border-slate-700"
+                        >
+                          <span>เร็วๆ นี้</span>
+                        </button>
                       )}
-                    </button>
-                    <button
-                      onClick={() => triggerDownloadAction(featuredProduct)}
-                      className="bg-gray-900 border border-gray-800 hover:bg-gray-800 text-gray-300 py-3.5 px-6 rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5 transition-all"
-                    >
-                      <ExternalLink className="w-4.5 h-4.5" />
-                      {featuredProduct.isVideo || activeTab === 'Movies' ? 'ลิงก์ตรง / สำรอง' : 'ลิงก์สำรองตรง'}
-                    </button>
-                  </div>
-                </div>
 
-                {/* Hero Showcase Display Image */}
-                <div className="lg:col-span-2 relative min-h-[300px] bg-gray-950 overflow-hidden select-none">
-                  {featuredProduct.isHtmlImage && featuredProduct.htmlImage ? (
-                    <div 
-                      className="w-full h-full [&>img]:w-full [&>img]:h-full [&>img]:object-cover opacity-85 hover:scale-105 transition-all duration-700"
-                      dangerouslySetInnerHTML={{ __html: featuredProduct.htmlImage }}
-                    />
-                  ) : (
-                    <img
-                      src={featuredProduct.imageUrl || null}
-                      alt={featuredProduct.title}
-                      className="w-full h-full object-cover opacity-85 hover:scale-105 transition-all duration-700"
-                      referrerPolicy="no-referrer"
-                      data-original-drive-id={getGoogleDriveId(featuredProduct.imageUrl || '') || undefined}
-                      onError={handleImageError}
-                    />
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#121829] via-[#121829]/30 to-transparent pointer-events-none" />
-                  <div className="absolute inset-0 bg-gradient-to-r from-[#121829] via-transparent to-transparent pointer-events-none" />
-                  
-                  {/* Rating indicator */}
-                  <div className="absolute top-4 right-4 bg-black/80 backdrop-blur-sm border border-amber-500/30 p-2.5 rounded-xl flex items-center gap-1 shadow-lg font-mono">
-                    <Star className="w-4.5 h-4.5 text-amber-500 fill-amber-500" />
-                    <span className="text-xs font-bold text-white">{featuredProduct.rating} / 5.0</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProduct(featuredProduct)}
+                        className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 py-3 px-5 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <HelpCircle className="w-4 h-4 text-slate-400" />
+                        <span>ดูรายละเอียดเพิ่มเติม</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Hero Cover Image */}
+                  <div className="lg:col-span-2 relative min-h-[260px] bg-slate-950 overflow-hidden">
+                    {featuredProduct.isHtmlImage && featuredProduct.htmlImage ? (
+                      <div
+                        className="w-full h-full [&>img]:w-full [&>img]:h-full [&>img]:object-cover"
+                        dangerouslySetInnerHTML={{ __html: featuredProduct.htmlImage }}
+                      />
+                    ) : (
+                      <img
+                        src={featuredProduct.imageUrl || featMeta.fallbackImage}
+                        alt={featuredProduct.title}
+                        className="w-full h-full object-cover"
+                        referrerPolicy="no-referrer"
+                        data-original-drive-id={getGoogleDriveId(featuredProduct.imageUrl || '') || undefined}
+                        onError={handleImageError}
+                      />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0f1626] via-transparent to-transparent pointer-events-none" />
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Catalog Grid Section with Top & Bottom Pagination Controls */}
             {totalCatalogItems > 0 && (
-              <div className="space-y-6" id="catalog-products-section">
-                
+              <div className="space-y-5" id="catalog-products-section">
                 {/* Scroll Target Anchor */}
                 <div id="catalog-products-top" className="scroll-mt-24" />
 
                 {/* Top Pagination & Controls Bar */}
-                <div className="bg-[#0b101c] p-3.5 sm:p-4 rounded-2xl border border-gray-800 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  
-                  {/* Left: Summary Title & Range */}
-                  <div className="flex items-center gap-3">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="text-sm font-extrabold text-white tracking-wide font-sans">
-                          รายการดาวน์โหลดทั้งหมด
-                        </h4>
-                        <span className="bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[11px] font-bold px-2 py-0.5 rounded-md font-mono">
-                          {totalCatalogItems} รายการ
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-gray-400 mt-0.5 font-sans">
-                        กำลังแสดงลำดับที่ <strong className="text-amber-400 font-mono">{paginationInfo.startItem} - {paginationInfo.endItem}</strong> (หน้า {currentPage}/{paginationInfo.totalPages})
-                      </p>
+                <div className="bg-[#0b101c] px-4 py-3.5 rounded-2xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-sm font-bold text-white">รายการทั้งหมดในหมวดนี้</h4>
+                      <span className="text-xs font-mono tabular-nums text-amber-400 font-semibold">
+                        {totalCatalogItems.toLocaleString()} รายการ
+                      </span>
                     </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      แสดงลำดับที่{' '}
+                      <strong className="text-slate-200 font-mono tabular-nums">
+                        {paginationInfo.startItem}–{paginationInfo.endItem}
+                      </strong>{' '}
+                      (หน้า {currentPage}/{paginationInfo.totalPages})
+                    </p>
                   </div>
 
-                  {/* Right: Per-Page Selector (20 / 50 / 100) & Quick Navigation Arrows */}
-                  <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 justify-between sm:justify-end">
-                    
-                    {/* 20 / 50 / 100 Per-page Toggle */}
-                    <div className="flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800">
-                      <span className="text-[11px] text-gray-400 px-2 font-medium select-none">
-                        ต่อหน้า:
-                      </span>
+                  {/* Per-Page Selector (20 / 50 / 100) & Quick Arrows */}
+                  <div className="flex flex-wrap items-center gap-2.5 justify-between sm:justify-end">
+                    <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                      <span className="text-[11px] text-slate-400 px-2 select-none">ต่อหน้า:</span>
                       {[20, 50, 100].map((size) => (
                         <button
                           key={size}
                           type="button"
                           onClick={() => handleItemsPerPageChange(size)}
-                          className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold font-mono tabular-nums transition-colors cursor-pointer ${
                             itemsPerPage === size
-                              ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20 font-black'
-                              : 'text-gray-400 hover:text-white hover:bg-gray-900'
+                              ? 'bg-amber-500 text-slate-950 font-bold'
+                              : 'text-slate-400 hover:text-white hover:bg-slate-900'
                           }`}
-                          title={`แสดง ${size} ตัวต่อหน้า`}
+                          title={`แสดง ${size} รายการต่อหน้า`}
                         >
                           {size}
                         </button>
                       ))}
                     </div>
 
-                    {/* Quick Arrows for immediate page flipping */}
-                    <div className="flex items-center gap-1 bg-gray-950 p-1 rounded-xl border border-gray-800">
+                    <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
                       <button
                         type="button"
                         onClick={() => handlePageChange(currentPage - 1)}
                         disabled={currentPage <= 1}
-                        className="p-1.5 rounded-lg text-gray-300 hover:text-white hover:bg-gray-900 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-900 disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
                         title="หน้าก่อนหน้า"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
-                      <span className="text-xs font-bold px-2 text-gray-300 font-mono select-none">
+                      <span className="text-xs font-semibold px-2 text-slate-300 font-mono tabular-nums select-none">
                         {currentPage}/{paginationInfo.totalPages}
                       </span>
                       <button
                         type="button"
                         onClick={() => handlePageChange(currentPage + 1)}
                         disabled={currentPage >= paginationInfo.totalPages}
-                        className="p-1.5 rounded-lg text-gray-300 hover:text-white hover:bg-gray-900 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-900 disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
                         title="หน้าถัดไป"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     </div>
-
                   </div>
                 </div>
 
                 {/* Grid Products Cards */}
                 {gridProducts.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {gridProducts.map((p, index) => (
-                      <div
-                        key={p.id || index}
-                        className="bg-[#0b101c] rounded-2xl overflow-hidden border border-gray-800 hover:border-amber-500/40 shadow-xl transition-all hover:-translate-y-1 duration-300 flex flex-col justify-between group"
-                      >
-                        {/* Image cover header with badges overlay */}
-                        <div className="relative h-44 bg-gray-950 overflow-hidden select-none">
-                          {p.isHtmlImage && p.htmlImage ? (
-                            <div 
-                              className="w-full h-full [&>img]:w-full [&>img]:h-full [&>img]:object-cover group-hover:scale-110 transition-all duration-500 opacity-80"
-                              dangerouslySetInnerHTML={{ __html: p.htmlImage }}
-                            />
-                          ) : (
-                            <img
-                              src={p.imageUrl || null}
-                              alt={p.title}
-                              className="w-full h-full object-cover group-hover:scale-110 transition-all duration-500 opacity-80"
-                              referrerPolicy="no-referrer"
-                              data-original-drive-id={getGoogleDriveId(p.imageUrl || '') || undefined}
-                              onError={handleImageError}
-                            />
-                          )}
-                          <div className="absolute inset-0 bg-gradient-to-t from-[#0b101c] via-[#0b101c]/40 to-transparent" />
-                          
-                          {/* Tags */}
-                          <div className="absolute top-3 left-3 flex flex-col gap-1.5 items-start">
-                            <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[9px] px-2.5 py-0.5 rounded-md font-bold uppercase backdrop-blur-sm">
-                              {p.category}
-                            </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {gridProducts.map((p, index) => {
+                      const catKey = classifyItemCategory(p);
+                      const catMeta = CATEGORY_META[catKey];
+                      const actionUrl = resolveItemActionUrl(p);
+                      const displayedClicks = getDisplayedClickCount(p);
+
+                      return (
+                        <article
+                          key={p.id || index}
+                          className="bg-[#0b101c] rounded-2xl overflow-hidden border border-slate-800 hover:border-amber-500/40 transition-all duration-200 flex flex-col justify-between group"
+                        >
+                          {/* Image Cover Header */}
+                          <div className="relative h-44 bg-slate-950 overflow-hidden">
+                            {p.isHtmlImage && p.htmlImage ? (
+                              <div
+                                className="w-full h-full [&>img]:w-full [&>img]:h-full [&>img]:object-cover group-hover:scale-105 transition-transform duration-500"
+                                dangerouslySetInnerHTML={{ __html: p.htmlImage }}
+                              />
+                            ) : (
+                              <img
+                                src={p.imageUrl || catMeta.fallbackImage}
+                                alt={p.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                                referrerPolicy="no-referrer"
+                                data-original-drive-id={getGoogleDriveId(p.imageUrl || '') || undefined}
+                                onError={handleImageError}
+                              />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#0b101c] via-[#0b101c]/20 to-transparent pointer-events-none" />
                           </div>
 
-                          {/* Rating Overly */}
-                          <div className="absolute top-3 right-3 bg-black/80 backdrop-blur-sm border border-amber-500/20 text-[10px] font-bold px-2 py-1 rounded text-white flex items-center gap-1 shadow-lg font-mono">
-                            <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
-                            {p.rating}
-                          </div>
-                        </div>
+                          {/* Card Body */}
+                          <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                                <span className="text-amber-400 font-semibold truncate">{catMeta.label}</span>
+                                <span className="font-mono tabular-nums flex items-center gap-1 shrink-0 text-slate-300">
+                                  <Star className="w-3 h-3 text-amber-400 fill-amber-400" />
+                                  {p.rating}
+                                </span>
+                              </div>
 
-                        {/* Card Content parameters */}
-                        <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                          <div className="space-y-2">
-                            <h4 className="text-base font-bold text-white group-hover:text-amber-400 transition-colors line-clamp-1 font-sans">
-                              {p.title}
-                            </h4>
-                            <p className="text-xs text-gray-400 line-clamp-2 leading-relaxed">
-                              {getCleanPreviewText(p.description)}
-                            </p>
-                          </div>
+                              <h4 className="text-base font-bold text-white group-hover:text-amber-400 transition-colors line-clamp-1">
+                                {p.title}
+                              </h4>
 
-                          {/* File metrics metadata bar */}
-                          <div className="bg-[#070b13] p-3 rounded-xl border border-gray-850 grid grid-cols-3 gap-1.5 text-center text-[11px] font-medium text-gray-300">
-                            <div className="space-y-0.5">
-                              <span className="text-[9px] text-gray-500 uppercase block select-none">ยอดโหลด</span>
-                              <span className="text-emerald-400 font-bold block">{Number(p.downloads).toLocaleString() || p.downloads}</span>
+                              <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
+                                {getCleanPreviewText(p.description)}
+                              </p>
                             </div>
-                            <div className="space-y-0.5 border-x border-gray-800">
-                              <span className="text-[9px] text-gray-500 uppercase block select-none">ยอดดู</span>
-                              <span className="text-amber-400 font-bold block">{Number(p.views).toLocaleString() || p.views}</span>
-                            </div>
-                            <div className="space-y-0.5">
-                              <span className="text-[9px] text-gray-500 uppercase block select-none">ขนาดไฟล์</span>
-                              <span className="text-indigo-400 font-bold block truncate">{p.fileSize}</span>
-                            </div>
-                          </div>
 
-                          {/* Detailed action buttons */}
-                          <div className="pt-2 grid grid-cols-2 gap-2">
-                            <button
-                              onClick={() => setSelectedProduct(p)}
-                              className="bg-gray-900 border border-gray-800 hover:bg-gray-850 text-gray-200 text-xs font-semibold py-2 px-3 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1"
-                            >
-                              <HelpCircle className="w-3.5 h-3.5 text-gray-400" />
-                              {p.isVideo || activeTab === 'Movies' ? 'ข้อมูลภาพยนตร์' : 'รีวิวละเอียด'}
-                            </button>
-                            <button
-                              onClick={() => triggerDownloadAction(p)}
-                              className={`text-xs font-bold py-2 px-3 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 transform active:scale-95 border-none ${
-                                unlockedProductIds.includes(p.id)
-                                  ? 'bg-emerald-500 hover:bg-emerald-600 text-black shadow-md shadow-emerald-500/10'
-                                  : 'bg-amber-500 hover:bg-amber-600 text-black shadow-md shadow-amber-500/10'
-                              }`}
-                            >
-                              {p.isVideo || activeTab === 'Movies' ? (
-                                unlockedProductIds.includes(p.id) ? (
-                                  <>
-                                    <Play className="w-3.5 h-3.5 text-black fill-black" />
-                                    ดูหนังออนไลน์
-                                  </>
-                                ) : (
-                                  <>
-                                    <Lock className="w-3.5 h-3.5 text-black" />
-                                    ปลดล็อกดูหนัง
-                                  </>
-                                )
+                            {/* Compact Stats Row */}
+                            <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
+                              <span className="flex items-center gap-1 text-emerald-400">
+                                <Download className="w-3 h-3" />
+                                {displayedClicks.toLocaleString()}
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <Eye className="w-3 h-3 text-slate-500" />
+                                {(Number(String(p.views).replace(/[^0-9]/g, '')) || 0).toLocaleString()}
+                              </span>
+                              <span className="text-slate-300 truncate max-w-[90px]">{p.fileSize}</span>
+                            </div>
+
+                            {/* Action Buttons */}
+                            <div className="grid grid-cols-5 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedProduct(p)}
+                                className="col-span-2 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-200 text-xs font-semibold py-2.5 px-2.5 rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1"
+                              >
+                                <span>รายละเอียด</span>
+                              </button>
+
+                              {actionUrl ? (
+                                <a
+                                  href={actionUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => handleTrackItemClick(p, catMeta.actionLabel, actionUrl)}
+                                  className="col-span-3 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold py-2.5 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 no-underline"
+                                >
+                                  {catKey === 'Entertainment' ? (
+                                    <Play className="w-3.5 h-3.5 fill-slate-950 shrink-0" />
+                                  ) : catKey === 'Trading' ? (
+                                    <Wrench className="w-3.5 h-3.5 shrink-0" />
+                                  ) : (
+                                    <Download className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                  <span className="truncate">{catMeta.actionLabel}</span>
+                                  <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
+                                </a>
                               ) : (
-                                unlockedProductIds.includes(p.id) ? (
-                                  <>
-                                    <Download className="w-3.5 h-3.5 text-black" />
-                                    ดาวน์โหลด
-                                  </>
-                                ) : (
-                                  <>
-                                    <Lock className="w-3.5 h-3.5 text-black" />
-                                    ปลดล็อกโหลด
-                                  </>
-                                )
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="col-span-3 bg-slate-800/90 text-slate-500 border border-slate-700/80 text-xs font-bold py-2.5 px-3 rounded-xl flex items-center justify-center cursor-not-allowed"
+                                >
+                                  เร็วๆ นี้
+                                </button>
                               )}
-                            </button>
+                            </div>
                           </div>
-                        </div>
-                      </div>
-                    ))}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -3880,144 +3477,283 @@ export default function App() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* VIEW 2: DONATION LABELS & TIPS WINDOW (วิธีใช้ & ค่าน้ำชา) */}
+        {/* VIEW 2: SUPPORT, DONATION FORM & APPS SCRIPT WEBHOOK SETTINGS */}
         {/* ------------------------------------------------------------- */}
         {activeTab === 'Donate' && (
-          <div className="max-w-4xl mx-auto space-y-8 animate-fadeIn" id="donate-view">
-            
-            {/* Main Header Guide */}
-            <div className="bg-[#0b101c] p-6 rounded-3xl border border-gray-800 shadow-2xl space-y-3">
-              <h2 className="text-2xl font-black text-white tracking-tight flex items-center gap-2 font-sans">
-                <Heart className="w-6 h-6 text-amber-500 fill-amber-500" />
-                สนับสนุนค่าน้ำชาผู้พัฒนา
+          <div className="max-w-5xl mx-auto space-y-6" id="donate-view">
+            {/* Header Summary */}
+            <div className="bg-[#0b101c] p-6 rounded-2xl border border-slate-800 space-y-2">
+              <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
+                <Heart className="w-5 h-5 text-amber-400" />
+                <span>สนับสนุนผู้พัฒนา &amp; เชื่อมต่อ Google Apps Script Webhook</span>
               </h2>
-              <p className="text-sm text-gray-400 leading-relaxed font-sans">
-                คลังซอฟต์แวร์และเซิร์ฟเวอร์แจกฟรี ทำงานรันอัตโนมัติ 24 ชั่วโมง มีค่าใช้จ่ายคลาวด์ คุณอภิสิทธิ์สแกนมัลแวร์และคีย์ และสามารถร่วมสมทบทุนสนับสนุน <strong>10 บาท, 20 บาท หรือตามความศรัทธา</strong> เพื่อพัฒนาบอทระบบ Forex และสรรพปัญญาอื่นลงชีตต่อจ้า!
+              <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                All-in-One Hub รวบรวมซอฟต์แวร์ Freeware/Open Source, เครื่องมือคำนวณการเทรด Forex/Gold และสื่อความบันเทิงคุณภาพให้ใช้งานฟรี
+                ท่านสามารถร่วมสนับสนุนค่าดูแลเซิร์ฟเวอร์และแจ้งบันทึกยอดสนับสนุนลง Google Sheets ได้โดยตรงจากแบบฟอร์มด้านล่าง
               </p>
             </div>
 
-            {/* Donation QR & Instruction steps */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              
-              {/* Box A: Scanning Barcode container Mock */}
-              <div className="bg-[#0b101c] p-6 rounded-3xl border border-gray-800 text-center space-y-4 relative overflow-hidden">
-                <div className="absolute top-0 right-0 bg-amber-500 text-black text-[10px] font-black uppercase tracking-wider px-3.5 py-1.5 rounded-bl-xl shadow font-mono">
-                  PromptPay QR
+            {/* Two-column: Donation Submission Form + Usage & Risk Guidelines */}
+            <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+              {/* Real POST (JSON) Donation Form */}
+              <form
+                onSubmit={handleDonationSubmit}
+                className="lg:col-span-3 bg-[#0b101c] p-6 rounded-2xl border border-slate-800 space-y-4"
+                id="donation-submit-form"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-white">แบบฟอร์มแจ้งสนับสนุน / ค่าน้ำชา</h3>
+                    <p className="text-[11px] text-slate-400">
+                      ส่งข้อมูลแบบ POST (JSON) ไปยัง Google Apps Script เพื่อบันทึกลงชีต Donation Logs
+                    </p>
+                  </div>
                 </div>
-                <h3 className="text-sm font-bold text-gray-300 text-left uppercase tracking-wide">
-                  ช่องทางสนับสนุนค่าน้ำชา
-                </h3>
-                
-                {/* QR Display container */}
-                <div className="bg-white p-5 rounded-2xl w-48 h-48 mx-auto flex items-center justify-center shadow-inner relative group select-none">
-                  {/* Custom scanned mockup generated dynamically */}
-                  <img
-                    src="https://images.unsplash.com/photo-1595079676339-1534801ad6cf?auto=format&fit=crop&w=300&q=80"
-                    alt="PromptPay QR Code"
-                    className="w-full h-full object-cover scale-95 opacity-90 transition-opacity"
-                    referrerPolicy="no-referrer"
+
+                {/* Preset Amounts */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-300 block">
+                    จำนวนเงินที่สนับสนุน (บาท)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {[20, 50, 100, 200, 500].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDonationAmount(String(preset))}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-mono tabular-nums font-semibold transition-colors cursor-pointer ${
+                          donationAmount === String(preset)
+                            ? 'bg-amber-500 text-slate-950 font-bold'
+                            : 'bg-slate-900 text-slate-300 border border-slate-800 hover:text-white hover:border-slate-700'
+                        }`}
+                      >
+                        {preset} ฿
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    value={donationAmount}
+                    onChange={(e) => setDonationAmount(e.target.value)}
+                    placeholder="ระบุจำนวนเงิน เช่น 50"
+                    className="w-full bg-[#070b13] border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-amber-500"
                   />
-                  <div className="absolute inset-0 bg-black/5 flex items-center justify-center group-hover:bg-black/0 transition-all" />
                 </div>
 
-                <div className="space-y-1 font-sans">
-                  <p className="text-xs text-gray-400">สแกนบริจาคผ่านโมบายล์แบงค์กิ้งระบบใดก็ได้</p>
-                  <p className="text-md font-bold text-amber-500">พร้อมเพย์ หมายเลข: 089-XXX-XXXX</p>
-                  <p className="text-[10px] text-gray-500">บัญชี โอนฟรี ไม่มีค่าธรรมเนียม ทุกยอดเข้าบัญชีนักพัฒนาตรง</p>
-                </div>
-              </div>
-
-              {/* Box B: Explanatory steps list */}
-              <div className="bg-[#0b101c] p-6 rounded-3xl border border-gray-800 space-y-5">
-                <h3 className="text-sm font-bold text-gray-300 uppercase tracking-wide">
-                  ขั้นตอนและวิธีการใช้งานอย่างถูกต้อง
-                </h3>
-                
-                <div className="space-y-4 text-xs text-gray-300 leading-relaxed font-sans">
-                  <div className="flex items-start gap-3">
-                    <span className="w-6 h-6 rounded-full bg-amber-500 text-black flex items-center justify-center font-bold text-xs shrink-0 select-none">
-                      1
-                    </span>
-                    <div>
-                      <h4 className="font-bold text-white mb-0.5">ค้นหาและเลือกรีวิวสินค้าที่ชอบ</h4>
-                      <p className="text-gray-400">พิมพ์คำค้นบนเมนูบาร์ กดชมคะแนนรีวิว และรายละเอียดเพื่อประกอบการตัดสินใจ</p>
-                    </div>
+                {/* Donor Name + Reference */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="space-y-1.5">
+                    <label htmlFor="donor-name-input" className="text-xs font-semibold text-slate-300 block">
+                      ชื่อผู้สนับสนุน / นามแฝง <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      id="donor-name-input"
+                      type="text"
+                      required
+                      value={donorName}
+                      onChange={(e) => setDonorName(e.target.value)}
+                      placeholder="เช่น คุณสมชาย หรือ TraderX"
+                      className="w-full bg-[#070b13] border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                    />
                   </div>
-
-                  <div className="flex items-start gap-3">
-                    <span className="w-6 h-6 rounded-full bg-amber-500 text-black flex items-center justify-center font-bold text-xs shrink-0 select-none">
-                      2
-                    </span>
-                    <div>
-                      <h4 className="font-bold text-white mb-0.5">กดยืนยันดาวน์โหลด (ปลอดภัยมัลแวร์ 100%)</h4>
-                      <p className="text-gray-400">ระบบคลังสินค้าใช้ Google Sheets ร่วมส่งลิงก์ดาวน์โหลดอย่างโปร่งใส ไร้หน้าต่างดาวน์โหลดหลอกสแปม</p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-3">
-                    <span className="w-6 h-6 rounded-full bg-amber-500 text-black flex items-center justify-center font-bold text-xs shrink-0 select-none">
-                      3
-                    </span>
-                    <div>
-                      <h4 className="font-bold text-white mb-0.5">สนับสนุนฝากข้อมูลค่าน้ำชา</h4>
-                      <p className="text-gray-400">เมื่อโอนสแกนแล้ว คุณผู้ดูแลสามารถนำค่าผู้โอนมาประดับบนชีตสเปรดแผ่นที่สองได้ เพื่อเป็นเกียรติจารึกรักน้ำชาผู้จุนเจือ</p>
-                    </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="donor-ref-input" className="text-xs font-semibold text-slate-300 block">
+                      เลขอ้างอิง / เวลาโอน (ถ้ามี)
+                    </label>
+                    <input
+                      id="donor-ref-input"
+                      type="text"
+                      value={donationReference}
+                      onChange={(e) => setDonationReference(e.target.value)}
+                      placeholder="เช่น PromptPay 14:30 หรือ REF1234"
+                      className="w-full bg-[#070b13] border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-amber-500"
+                    />
                   </div>
                 </div>
 
-                {/* Secure instructions block */}
-                <div className="bg-amber-500/10 border border-amber-500/20 p-4 rounded-xl text-xs text-amber-400 flex items-start gap-2 leading-relaxed">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                {/* Message */}
+                <div className="space-y-1.5">
+                  <label htmlFor="donor-message-input" className="text-xs font-semibold text-slate-300 block">
+                    ข้อความถึงผู้พัฒนา / เครื่องมือที่อยากให้เพิ่ม
+                  </label>
+                  <textarea
+                    id="donor-message-input"
+                    rows={3}
+                    value={donationMessage}
+                    onChange={(e) => setDonationMessage(e.target.value)}
+                    placeholder="เช่น ขอบคุณสำหรับเครื่องมือคำนวณ Lot Size หรือแนะนำซอฟต์แวร์ Open Source เพิ่มเติม..."
+                    className="w-full bg-[#070b13] border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 resize-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingDonation}
+                  className="w-full bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-bold text-xs py-3 px-5 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  {isSubmittingDonation ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>กำลังส่งข้อมูลไปยัง Google Sheets...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-4 h-4" />
+                      <span>ส่งข้อมูลแจ้งสนับสนุนลง Google Sheets</span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {/* Guidelines & Support Channels */}
+              <div className="lg:col-span-2 bg-[#0b101c] p-6 rounded-2xl border border-slate-800 flex flex-col justify-between space-y-5">
+                <div className="space-y-4">
+                  <h3 className="text-base font-bold text-white border-b border-slate-800 pb-3">
+                    ช่องทางสนับสนุนและแนวทางการใช้งาน
+                  </h3>
+
+                  <div className="bg-[#070b13] border border-slate-800 rounded-xl p-4 space-y-1.5">
+                    <span className="text-[11px] font-semibold text-amber-400 block">
+                      ช่องทางโอนสนับสนุน (PromptPay / TrueMoney)
+                    </span>
+                    <p className="text-sm font-bold text-white font-mono tabular-nums">
+                      PromptPay: 089-XXX-XXXX
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      ร่วมสนับสนุนได้ตามสะดวก ไม่มีข้อผูกมัด ทุกฟีเจอร์บนเว็บไซต์เปิดให้ใช้งานฟรีทั้งหมด
+                    </p>
+                  </div>
+
+                  <ol className="space-y-3 text-xs text-slate-300 leading-relaxed">
+                    <li className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-md bg-amber-500/15 text-amber-400 font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        1
+                      </span>
+                      <span>
+                        <strong className="text-white block">เลือกหมวดหมู่และตรวจสอบรายละเอียด</strong>
+                        ลิงก์ทุกใบเปิดจากแหล่งทางการในแท็บใหม่โดยตรง เพื่อความปลอดภัยของผู้ใช้งาน
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-md bg-amber-500/15 text-amber-400 font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        2
+                      </span>
+                      <span>
+                        <strong className="text-white block">บันทึกสถิติและการสนับสนุนอัตโนมัติ</strong>
+                        เมื่อคลิกดาวน์โหลดหรือส่งฟอร์มแจ้งสนับสนุน ระบบจะส่ง JSON ไปยัง Google Apps Script Web App URL ที่ตั้งค่าไว้
+                      </span>
+                    </li>
+                  </ol>
+                </div>
+
+                <div className="bg-amber-500/10 border border-amber-500/20 p-3.5 rounded-xl text-[11px] text-amber-200 flex items-start gap-2 leading-relaxed">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>คำเตือนความเสี่ยง:</strong> การรันบอทเทรดทองคำ/Forex EA ควรเทสในบัญชีเดโมก่อนรันพอร์ตจริง การลงทุนเทรดมีความผันผวนสูง โปรแกรมคอยอำนวยการเชิงเทคนิคไม่รับรองกำไรสูงสุดจำเจ็ด!
+                    <strong className="text-amber-300">คำเตือนความเสี่ยงด้านการลงทุน:</strong> การใช้ EA, อินดิเคเตอร์ และเครื่องคำนวณการเทรดเป็นเพียงเครื่องมือช่วยวิเคราะห์เชิงเทคนิค ควรทดสอบบนบัญชีทดลอง (Demo) และบริหารความเสี่ยงอย่างเหมาะสมเสมอ
                   </span>
                 </div>
               </div>
-
             </div>
 
-            {/* Donation Log (Backed by Google Sheet logs tab if selected, or Mocks) */}
-            <div className="bg-[#0b101c] p-6 rounded-3xl border border-gray-800 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+            {/* Easy Google Apps Script Webhook URL Configuration Panel */}
+            <div className="bg-[#0b101c] p-6 rounded-2xl border border-slate-800 space-y-4" id="webhook-settings-card">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <h3 className="text-base font-bold text-white flex items-center gap-1.5 font-sans">
-                    <Heart className="w-4.5 h-4.5 text-rose-500 fill-rose-500" />
-                    ตารางเกียรติยศบันทึกผู้สนับสนุนค่าน้ำชาล่าสุด
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Link2 className="w-4 h-4 text-emerald-400" />
+                    <span>ตั้งค่า Google Apps Script Web App URL (APPS_SCRIPT_URL)</span>
                   </h3>
-                  <p className="text-xs text-gray-400">บันทึกยอดร่วมสมทบทุนคลาวด์ แจกหนังและบอทเอไอ (รวมสดเชื่อมจากตารางชีตแผ่นที่สอง 2)</p>
+                  <p className="text-xs text-slate-400">
+                    วางลิงก์ Web App จาก Google Apps Script เพื่อเปิดใช้งานการบันทึกยอดคลิกและฟอร์มแจ้งสนับสนุนลง Google Sheets จริง
+                  </p>
                 </div>
-                <div className="text-[10px] text-gray-500 font-mono bg-black/40 border border-gray-800 px-3 py-1.5 rounded-lg select-none">
-                  แผ่นงานอิง: Donation Logs
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowWebhookConfig(!showWebhookConfig)}
+                  className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer transition-colors shrink-0"
+                >
+                  {showWebhookConfig ? 'ซ่อนโค้ด Google Apps Script' : 'ดูโค้ด Google Apps Script (doPost)'}
+                </button>
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-gray-850">
-                <table className="w-full text-xs text-left text-gray-300">
-                  <thead className="bg-[#070b13] text-gray-400 uppercase tracking-wider text-[10px] font-bold">
+              <form onSubmit={handleQuickSaveWebhookUrl} className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="url"
+                  value={webhookUrlDraft}
+                  onChange={(e) => setWebhookUrlDraft(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="flex-1 bg-[#070b13] border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer transition-colors shrink-0"
+                >
+                  บันทึก URL Webhook
+                </button>
+              </form>
+
+              {showWebhookConfig && (
+                <div className="bg-[#070b13] border border-slate-800 rounded-xl p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <p className="text-xs text-slate-300">
+                      คัดลอกโค้ดด้านล่างไปวางใน Google Sheets &rarr; <strong>Extensions &rarr; Apps Script</strong> แล้วกด <strong>Deploy &rarr; New deployment &rarr; Web app (Anyone)</strong>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleCopyWebhookTemplate}
+                      className="bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      {webhookCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{webhookCopied ? 'คัดลอกแล้ว' : 'คัดลอกโค้ด'}</span>
+                    </button>
+                  </div>
+                  <pre className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-60">
+                    {APPS_SCRIPT_WEBHOOK_TEMPLATE}
+                  </pre>
+                </div>
+              )}
+            </div>
+
+            {/* Donation Logs Table */}
+            <div className="bg-[#0b101c] p-6 rounded-2xl border border-slate-800 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-white">บันทึกผู้สนับสนุนล่าสุด (Donation Logs)</h3>
+                  <p className="text-xs text-slate-400">
+                    แสดงรายการแจ้งสนับสนุนที่ส่งผ่านฟอร์มและข้อมูลจากแผ่นงาน Donation Logs
+                  </p>
+                </div>
+                <span className="text-[11px] text-slate-400 font-mono bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-lg">
+                  Sheet: Donation Logs
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-800">
+                <table className="w-full text-xs text-left text-slate-300">
+                  <thead className="bg-[#070b13] text-slate-400 text-[11px] font-semibold">
                     <tr>
-                      <th className="p-4 border-b border-gray-800">รายชื่อผู้สนับสนุน</th>
-                      <th className="p-4 border-b border-gray-800">ยอดบริจาค</th>
-                      <th className="p-4 border-b border-gray-800">วันเวลาโอน</th>
-                      <th className="p-4 border-b border-gray-800 font-sans text-right">ข้อความแสดงความประสงค์</th>
+                      <th className="p-3.5 border-b border-slate-800">ชื่อผู้สนับสนุน</th>
+                      <th className="p-3.5 border-b border-slate-800">จำนวนเงิน</th>
+                      <th className="p-3.5 border-b border-slate-800">วันเวลา</th>
+                      <th className="p-3.5 border-b border-slate-800 text-right">ข้อความ</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-850 bg-gray-950/20">
+                  <tbody className="divide-y divide-slate-800/80 bg-slate-950/30">
                     {donations.map((d, i) => (
-                      <tr key={i} className="hover:bg-gray-900/40 transition-colors">
-                        <td className="p-4 font-bold text-white flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
-                          {d.name}
-                        </td>
-                        <td className="p-4 text-emerald-400 font-semibold">{d.amount}</td>
-                        <td className="p-4 text-gray-400">{d.date}</td>
-                        <td className="p-4 text-gray-300 text-right italic text-[11px] font-sans">"{d.message}"</td>
+                      <tr key={i} className="hover:bg-slate-900/40 transition-colors">
+                        <td className="p-3.5 font-semibold text-white">{d.name}</td>
+                        <td className="p-3.5 text-emerald-400 font-mono tabular-nums font-semibold">{d.amount}</td>
+                        <td className="p-3.5 text-slate-400 font-mono tabular-nums">{d.date}</td>
+                        <td className="p-3.5 text-slate-300 text-right">{d.message}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             </div>
-
           </div>
         )}
 
@@ -4035,16 +3771,16 @@ export default function App() {
                   ระบบนำทางคลังแอดมิน: แผงควบคุมการเชื่อมต่อ Google Sheets API
                 </h2>
                 <p className="text-xs text-gray-400 leading-relaxed font-sans">
-                  ยินดีต้อนรับผู้พัฒนา! คุณสามารถแก้ไขตารางสินค้า เพิ่มไฟล์ ดาวน์โหลดหนัง หรือบอท Forex EA ได้สดจากช่องทาง Google Sheets บัญชีของคุณ เมื่อทำการสลับหรือโหลด ตารางหน้าร้าน HUB Free ด้านบนจะอัปเดตตอบสนองเรียลไทม์ทันที
+                  จัดการข้อมูลสินค้า ซอฟต์แวร์ Freeware/Open Source เครื่องมือช่วยเทรด Forex/Gold และลิงก์สื่อความบันเทิงผ่าน Google Sheets ได้แบบเรียลไทม์
                 </p>
               </div>
 
               {/* Status Indicator */}
               <div className="shrink-0 flex items-center gap-3 font-mono bg-black/60 border border-gray-850 p-4 rounded-2xl select-none">
                 <div className="space-y-1">
-                  <span className="text-[9px] text-gray-500 uppercase font-sans">โหมดโครงข่ายไฟฟ้า</span>
+                  <span className="text-[9px] text-gray-500 uppercase font-sans">โหมดฐานข้อมูล</span>
                   <div className="flex items-center gap-2">
-                    <span className={`w-2.5 h-2.5 rounded-full ${isCloudMode ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'}`} />
+                    <span className={`w-2.5 h-2.5 rounded-full ${isCloudMode ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                     <span className="text-xs font-bold text-white">
                       {isCloudMode ? 'CLOUD (Live Sheets)' : 'SANDBOX (Local)'}
                     </span>
@@ -4055,7 +3791,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     setIsCloudMode(!isCloudMode);
-                    addLog('info', `ผู้พัฒนา: สลับสถาบันโหมดเป็น ${!isCloudMode ? 'Cloud Live Sheets' : 'Sandbox แซนด์บอกซ์'}`);
+                    addLog('info', `ผู้ดูแลระบบ: สลับโหมดเป็น ${!isCloudMode ? 'Cloud Live Sheets' : 'Sandbox'}`);
                   }}
                   className="bg-gray-900 hover:bg-gray-800 text-gray-300 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider border border-gray-800 cursor-pointer transition-all shrink-0"
                 >
@@ -4064,7 +3800,7 @@ export default function App() {
               </div>
             </div>
 
-                  {/* 📦 สำหรับผู้พัฒนา: ดาวน์โหลดซอร์สโค้ด ZIP สำรอง (เนื่องจากระบบบราว์เซอร์บล็อกปุ่มภายนอก) */}
+            {/* สำหรับผู้พัฒนา: ดาวน์โหลดซอร์สโค้ด ZIP สำรอง */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6" id="dev-download-github-grid">
               
               {/* Direct ZIP Download */}
@@ -4076,10 +3812,10 @@ export default function App() {
                     </span>
                   </div>
                   <h3 className="text-sm font-extrabold text-white font-sans">
-                    ดาวน์โหลดซอร์สโค้ดดิ้งดิบของตัวพอร์ทัล (.ZIP)
+                    ดาวน์โหลดซอร์สโค้ดของโปรเจกต์ (.ZIP)
                   </h3>
                   <p className="text-[11px] text-gray-400 leading-relaxed font-sans">
-                    บีบอัดไฟล์ React + Vite + Tailwind CSS ข้อมูลระบบทั้งหมดเพื่อนำไปรันบน VS Code / เครื่องของคุณและเชื่อม Firebase ของคุณเองได้ทันที
+                    บีบอัดไฟล์ React + Vite + Tailwind CSS สำหรับนำไปรันบนเครื่องของคุณและเชื่อมต่อฐานข้อมูลส่วนตัว
                   </p>
                 </div>
                 <button
@@ -4095,7 +3831,7 @@ export default function App() {
                   ) : (
                     <>
                       <Download className="w-4 h-4 text-white" />
-                      สร้างและดาวน์โหลด Source .ZIP (ด่วน)
+                      สร้างและดาวน์โหลด Source .ZIP
                     </>
                   )}
                 </button>
@@ -4106,71 +3842,59 @@ export default function App() {
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest inline-block font-sans">
-                      วิธีที่ 2 สำหรับสายอัปขึ้นเว็บ (Vercel)
+                      วิธีที่ 2 สำหรับ Deploy ขึ้นเว็บ
                     </span>
                   </div>
                   <h3 className="text-sm font-extrabold text-white font-sans">
-                    ส่งโค้ดล่าสุดจากหน้านี้ขึ้น GitHub ของคุณโดยตรง
+                    อัปเดตซอร์สโค้ดขึ้น GitHub / Vercel
                   </h3>
                   <p className="text-[11px] text-gray-400 leading-relaxed font-sans">
-                    คุณสามารถกดส่งออกซอร์สโค้ดปัจจุบันที่ผ่านการแก้ไขและเชื่อมต่อ Google Sheets แล้ว ไปยังคลัง GitHub ของคุณได้อย่างสมบูรณ์แบบ
+                    สามารถส่งออกซอร์สโค้ดและเชื่อมต่อ Google Sheets + Google Apps Script Webhook เพื่อใช้งานบนโดเมนจริงได้ทันที
                   </p>
-                  <div className="bg-emerald-950/20 border border-emerald-500/10 p-3 rounded-xl space-y-1.5 text-[11px] text-gray-300">
-                    <p className="font-semibold text-emerald-400">💡 ขั้นตอนการอัปเดตโค้ดขึ้น GitHub:</p>
-                    <ul className="list-decimal pl-4 space-y-1 text-gray-400">
-                      <li>กดปุ่ม <span className="text-white font-bold">⚙️ Settings (รูปเฟือง)</span> หรือเมนูทางด้านขวาบนของหน้าต่าง Google AI Studio</li>
-                      <li>เลือก <span className="text-white font-bold">Export to GitHub</span></li>
-                      <li>เชื่อมต่อบัญชี GitHub ของคุณ แล้วเลือก Repository <span className="text-emerald-400 font-semibold">noinahub</span> เพื่อบันทึกทับไฟล์ทั้งหมด</li>
-                    </ul>
-                  </div>
                 </div>
               </div>
 
             </div>
 
-            {/* Iframe Iframe Warning Tips & Google Sheets Template setup Instructions */}
+            {/* Iframe Tips & Manual OAuth Token Panel */}
             <div className="bg-indigo-950/20 border border-indigo-900/40 p-6 rounded-3xl space-y-4">
               <h3 className="text-sm font-bold text-indigo-400 flex items-center gap-2 font-sans">
                 <AlertCircle className="w-5 h-5 shrink-0" />
-                คำแนะนำที่สำคัญ: เหตุใดหน้าจอ "ไม่ตอบสนอง" หรือหน้าต่าง Popup หาย?
+                คำแนะนำสำหรับการเชื่อมต่อในโหมด Iframe
               </h3>
               
               <div className="text-xs text-gray-300 leading-relaxed font-sans space-y-3">
                 <p>
-                  เนื่องจากในสภาพแวดล้อมโปรแกรมจำลอง **AI Studio (Iframe)** บราวเซอร์จะกระทำการบล็อกโฮสต์หน้าต่างป๊อปอัพเพื่อเหตุระบบความปลอดภัย ทำให้ระบบไม่สามารถขอเชื่อมบัญชี Google ของท่านได้โดยสะดวก หากพบอาการดังกล่าว นี่คือ **2 ทางเลือกในการแก้ไขปัญหาอย่างง่ายได้ผล 100%:**
+                  หากเปิดเว็บผ่านกรอบ Iframe และบราวเซอร์บล็อกหน้าต่างป๊อปอัป Google OAuth สามารถใช้วิธีเชื่อมต่อผ่าน Google Apps Script Web App URL หรือเปิดเว็บในแท็บใหม่โดยตรง
                 </p>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
                   <div className="bg-black/50 p-4 rounded-xl border border-gray-850 space-y-2">
-                    <h4 className="font-extrabold text-white flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      1. เปิดแอปนี้ในแท็บใหม่ของบราวเซอร์ (แนะนำ!)
-                    </h4>
+                    <h4 className="font-extrabold text-white">1. เปิดแอปในแท็บใหม่ของบราวเซอร์</h4>
                     <p className="text-gray-400 text-[11px] leading-relaxed">
-                      เพียงคลิกปุ่มเปิดแท็บใหม่ด้านขวาล่าง หรือกดยิงปุ่มเปิดลิงก์ด้านล่างเพื่อรันตัวเว็บแยกอิสระจาก Iframe ส่งผลให้หน้าต่าง Google Account เด้งล็อกอินเสร็จได้อย่างรวดเร็วตอบสนองปกติ
+                      เปิดเว็บแยกอิสระเพื่อให้หน้าต่างยืนยันบัญชี Google ทำงานได้ตามปกติ
                     </p>
-                    <button
-                      onClick={() => window.open(window.location.href, '_blank')}
-                      className="mt-2 w-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                    <a
+                      href={typeof window !== 'undefined' ? window.location.href : '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 w-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 no-underline transition-all"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       เปิดระบบในแท็บใหม่แยกอิสระ
-                    </button>
+                    </a>
                   </div>
 
                   <div className="bg-black/50 p-4 rounded-xl border border-gray-850 space-y-2">
-                    <h4 className="font-extrabold text-white flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                      2. เชื่อมโทเค็นสิทธิแบบใส่เองถาวร (สำหรับนักพัฒนา)
-                    </h4>
+                    <h4 className="font-extrabold text-white">2. เชื่อมต่อด้วย OAuth Token ด้วยตนเอง</h4>
                     <p className="text-gray-400 text-[11px] leading-relaxed">
-                      หากต้องการรันเพื่อสลับดึงข้อมูลคลาวด์บน Iframe ทันที สามารถคัดลอกรหัสเข้าใช้ (Gmail OAuth Access Token) ป้อนเข้าระบบหลักได้เพื่อบายพาสความค้างของหน้าล็อกอิน
+                      วาง Google OAuth Access Token เพื่อดึงข้อมูลจาก Google Sheets ได้โดยไม่ต้องเปิดหน้าต่างป๊อปอัป
                     </p>
                     <button
                       onClick={() => setShowTokenInput(!showTokenInput)}
                       className="mt-2 w-full bg-gray-900 hover:bg-gray-800 text-amber-500 hover:text-white text-[11px] font-bold py-2 px-3 border border-gray-800 rounded-lg cursor-pointer transition-all"
                     >
-                      {showTokenInput ? 'ซ่อนพาเนลคีย์ป้อนมือ' : 'กรอกอนุญาตสิทธิ์เข้าใช้ด่วน'}
+                      {showTokenInput ? 'ซ่อนช่องกรอก Token' : 'กรอก OAuth Access Token'}
                     </button>
                   </div>
                 </div>
@@ -4179,10 +3903,7 @@ export default function App() {
               {/* Toggleable Manual Token Form */}
               {showTokenInput && (
                 <div className="bg-black/80 rounded-2xl p-5 border border-amber-500/30 text-xs text-gray-300 space-y-3 animate-slideDown">
-                  <h4 className="text-sm font-bold text-amber-500">ใส่คีย์รับสิทธิ์อนุญาตเข้าใช้ (OAuth Access Token Input Box)</h4>
-                  <p className="text-[11px] text-gray-400">
-                    หากมีความชำนาญ สามารถดึง Token ผ่านหน้าคอนโซล Google Developer Console ป้อนเพื่อเรียกพอร์ตดึงไฟล์ Google Sheets โดยปราศจากป๊อปอัพบล็อก
-                  </p>
+                  <h4 className="text-sm font-bold text-amber-500">ป้อน OAuth Access Token</h4>
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -4194,7 +3915,7 @@ export default function App() {
                   >
                     <input
                       type="password"
-                      placeholder="ป้อนรหัส OAuth Access Bearer Token ยืนยันสิทธิ์..."
+                      placeholder="ป้อน OAuth Access Bearer Token..."
                       value={manualToken}
                       onChange={(e) => setManualToken(e.target.value)}
                       className="bg-gray-950 border border-gray-800 text-white py-2 px-3 rounded-lg flex-1 text-xs font-mono focus:outline-none focus:border-amber-500"
@@ -4216,18 +3937,18 @@ export default function App() {
                 <div className="space-y-1">
                   <h3 className="text-base font-bold text-white flex items-center gap-1.5 font-sans">
                     <Database className="w-5 h-5 text-amber-500" />
-                    แม่แบบคอลัมน์ตาราง Google Sheets โครงสร้างสินค้าดั้งเดิม
+                    โครงสร้างคอลัมน์มาตรฐานของ Google Sheets
                   </h3>
                   <p className="text-xs text-gray-400 font-sans">
-                    ตารางชีตของคุณต้องสร้างแถวหัวข้อหลัก (แถวที่ 1) ด้วยคีย์คำเหล่านี้ เพื่อให้ระบบดึงข้อมูลไปแสดงผลได้อย่างลงตัวสมบูรณ์
+                    สร้างหัวตารางแถวที่ 1 ด้วยชื่อคอลัมน์ต่อไปนี้ เพื่อให้ระบบดึงรายการและลิงก์มาแสดงผลได้อย่างถูกต้อง
                   </p>
                 </div>
                 <button
                   onClick={() => {
                     navigator.clipboard.writeText("Title\tCategory\tDescription\tDetailedDescription\tViews\tDownloads\tFileSize\tImageUrl\tDownloadUrl\tRating");
-                    addLog('success', 'ระบบ: คัดลอกแถวหัวข้อตารางลงคลิปบอร์ดแล้ว นำไปวางในแถวที่ 1 ของแผ่นงานชีตใหม่ได้เลย!');
+                    pushToast('success', 'คัดลอกหัวคอลัมน์แล้ว', 'นำไปวางในแถวที่ 1 ของแผ่นงาน Google Sheets ได้ทันที');
                   }}
-                  className="bg-gray-900 border border-gray-800 hover:bg-gray-800 text-gray-300 text-xs px-3.5 py-1 rounded-lg flex items-center gap-1.5 cursor-pointer select-none transition-all font-sans"
+                  className="bg-gray-900 border border-gray-800 hover:bg-gray-800 text-gray-300 text-xs px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer select-none transition-all font-sans"
                 >
                   <Copy className="w-3.5 h-3.5 text-gray-400" />
                   คัดลอกแถวหัวข้อชีต
@@ -4237,16 +3958,16 @@ export default function App() {
               {/* Column labels visuals flow */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-10 gap-3 text-center">
                 {[
-                  { k: 'Title', d: 'ชื่อแบรนด์/โปรแกรม' },
-                  { k: 'Category', d: 'ดูหนังฟรี หรือ โหลดซอฟต์แวร์ หรือ บอท Forex EA' },
-                  { k: 'Description', d: 'คำโปรย / คำสรุปย่อ' },
-                  { k: 'DetailedDescription', d: 'รายละเอียดเต็มแบบเปิดโค้ด HTML' },
-                  { k: 'Views', d: 'จำนวนคนดู (เป็นตัวเลข)' },
-                  { k: 'Downloads', d: 'จำนวนคนโหลด (ตัวเลข)' },
-                  { k: 'FileSize', d: 'ขนาดไฟล์ (เช่น 4.5 MB)' },
-                  { k: 'ImageUrl', d: 'ลิงก์รูปหน้าปกจากเน็ต' },
-                  { k: 'DownloadUrl', d: 'ลิงก์ดาวน์โหลดปลายทาง' },
-                  { k: 'Rating', d: 'คะแนนความหรูหรา (เช่น 4.9)' }
+                  { k: 'Title', d: 'ชื่อรายการ' },
+                  { k: 'Category', d: 'คลังซอฟต์แวร์ / เครื่องมือ & บอทเทรด / ศูนย์รวมความบันเทิง' },
+                  { k: 'Description', d: 'คำอธิบายย่อ' },
+                  { k: 'DetailedDescription', d: 'รายละเอียดเพิ่มเติม (HTML)' },
+                  { k: 'Views', d: 'จำนวนผู้เข้าชม' },
+                  { k: 'Downloads', d: 'จำนวนคลิกใช้งาน' },
+                  { k: 'FileSize', d: 'ขนาดไฟล์ / รูปแบบ' },
+                  { k: 'ImageUrl', d: 'ลิงก์ภาพปก' },
+                  { k: 'DownloadUrl', d: 'ลิงก์ปลายทางจริง' },
+                  { k: 'Rating', d: 'คะแนนรีวิว (เช่น 4.9)' }
                 ].map((item, i) => (
                   <div key={i} className="bg-black/50 p-2.5 rounded-xl border border-gray-850 space-y-1 text-center font-mono">
                     <span className="text-amber-500 text-xs font-bold block">{item.k}</span>
@@ -4351,54 +4072,8 @@ export default function App() {
                         <textarea
                           readOnly
                           onClick={(e) => (e.target as HTMLTextAreaElement).select()}
-                          value={`function doGet(e) {
-  var action = e.parameter.action;
-  var spreadsheetId = e.parameter.spreadsheetId;
-  var sheetTitle = e.parameter.sheetTitle || "Sheet1";
-  try {
-    var ss = SpreadsheetApp.openById(spreadsheetId);
-    if (action === "getMetadata") {
-      var sheets = ss.getSheets().map(function(s) {
-        return { title: s.getName(), index: s.getIndex() - 1 };
-      });
-      return ContentService.createTextOutput(JSON.stringify({ status: "success", title: ss.getName(), sheets: sheets })).setMimeType(ContentService.MimeType.JSON);
-    }
-    var sheet = ss.getSheetByName(sheetTitle) || ss.getSheets()[0];
-    if (action === "read") {
-      var values = sheet.getDataRange().getValues();
-      return ContentService.createTextOutput(JSON.stringify({ status: "success", values: values })).setMimeType(ContentService.MimeType.JSON);
-    }
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() })).setMimeType(ContentService.MimeType.JSON);
-  }
-}
-function doPost(e) {
-  var data = JSON.parse(e.postData.contents);
-  var action = data.action;
-  var spreadsheetId = data.spreadsheetId;
-  var sheetTitle = data.sheetTitle || "Sheet1";
-  try {
-    var ss = SpreadsheetApp.openById(spreadsheetId);
-    var sheet = ss.getSheetByName(sheetTitle) || ss.getSheets()[0];
-    if (action === "update") {
-      var row = data.rowIdx + 1;
-      var col = data.colIdx + 1;
-      sheet.getRange(row, col).setValue(data.value);
-      return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
-    }
-    if (action === "append") {
-      sheet.appendRow(data.row);
-      return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
-    }
-    if (action === "createSheet") {
-      var newSheet = ss.insertSheet(data.title);
-      return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
-    }
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() })).setMimeType(ContentService.MimeType.JSON);
-  }
-}`}
-                          className="w-full h-20 bg-gray-950 border border-gray-850 rounded-xl p-2 text-[9px] font-mono text-gray-500 focus:outline-none focus:border-amber-500"
+                          value={APPS_SCRIPT_WEBHOOK_TEMPLATE}
+                          className="w-full h-24 bg-gray-950 border border-gray-850 rounded-xl p-2 text-[9px] font-mono text-gray-400 focus:outline-none focus:border-amber-500"
                           title="คลิกเพื่อเลือกโค้ดทั้งหมดแล้วคัดลอก (Ctrl+C)"
                         />
                         <input
@@ -4705,10 +4380,9 @@ function doPost(e) {
                                 onChange={(e) => setNewProduct({ ...newProduct, category: e.target.value })}
                                 className="w-full bg-[#070b13] border border-gray-850 text-white rounded-lg p-2 text-xs focus:border-amber-500 outline-none font-sans cursor-pointer"
                               >
-                                <option value="บอท Forex EA">บอท Forex EA</option>
-                                <option value="โหลดซอฟต์แวร์">โหลดซอฟต์แวร์</option>
-                                <option value="ดูหนังฟรี (24-hds)">ดูหนังฟรี (24-hds)</option>
-                                <option value="ทั่วไป">ทั่วไป</option>
+                                <option value="คลังซอฟต์แวร์">คลังซอฟต์แวร์</option>
+                                <option value="เครื่องมือ & บอทเทรด">เครื่องมือ &amp; บอทเทรด</option>
+                                <option value="ศูนย์รวมความบันเทิง">ศูนย์รวมความบันเทิง</option>
                               </select>
                             </div>
 
@@ -4850,902 +4524,198 @@ function doPost(e) {
       </main>
 
       {/* ------------------------------------------------------------- */}
-      {/* GLOBAL DIALOG: PREMIUM PRODUCT DETAIL REVIEW POPUP 🏮 */}
+      {/* GLOBAL DIALOG: ITEM DETAIL MODAL                              */}
       {/* ------------------------------------------------------------- */}
-      {selectedProduct && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-fadeIn" id="detail-modal">
-          <div className="bg-[#0b101c] w-full max-w-4xl lg:max-w-5xl rounded-3xl overflow-hidden border border-gray-800 shadow-2xl relative animate-scaleUp max-h-[92vh] flex flex-col">
-            
-            {/* Header Image or Cinema Video Player */}
-            {selectedProduct.isVideo && selectedProduct.videoEmbedUrl ? (
-              unlockedProductIds.includes(selectedProduct.id) ? (
-                /* UNLOCKED: CINEMA PLAYER */
-                <div className="relative select-none bg-black">
-                  {/* Top Player Control Bar */}
-                  <div className="px-4 py-2.5 bg-[#090d16] border-b border-gray-800 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
-                      <span className="text-xs font-bold text-white font-sans tracking-wide flex items-center gap-1.5">
-                        <Film className="w-3.5 h-3.5 text-amber-500" />
-                        โรงภาพยนตร์ออนไลน์ (Online Cinema Player HD)
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => openSafeExternalUrl(selectedProduct.videoEmbedUrl)}
-                        className="bg-amber-500 hover:bg-amber-400 text-black font-black text-[11px] px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer shadow-md shadow-amber-500/20 active:scale-95 transition-all"
-                        title="เปิดดูในแท็บใหม่แบบเต็มหน้าต่าง (แนะนำหากติดหน้า Cloudflare)"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        เปิดดูเต็มจอในแท็บใหม่ ↗
-                      </button>
-                      <button
-                        onClick={() => setSelectedProduct(null)}
-                        className="bg-black/60 hover:bg-black/90 text-gray-400 hover:text-white w-7 h-7 rounded-full flex items-center justify-center text-xs border border-gray-800 cursor-pointer transition-all font-sans"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
+      {selectedProduct && (() => {
+        const modalCatKey = classifyItemCategory(selectedProduct);
+        const modalMeta = CATEGORY_META[modalCatKey];
+        const modalUrl = resolveItemActionUrl(selectedProduct);
+        const modalClicks = getDisplayedClickCount(selectedProduct);
 
-                  {/* Cloudflare Security Bypass Notice Banner */}
-                  <div className="bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-transparent border-b border-amber-500/25 px-4 py-2 flex items-center justify-between text-xs text-amber-200">
-                    <div className="flex items-center gap-2 overflow-hidden">
-                      <span className="text-base shrink-0">🛡️</span>
-                      <p className="text-[11px] font-sans">
-                        หากตัวเล่นติดหน้า <b>"Checking your browser"</b> (Cloudflare): ให้กดปุ่ม <b>"เปิดดูเต็มจอในแท็บใหม่"</b> ด้านบน เพื่อเล่นหนังทันที!
-                      </p>
-                    </div>
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6"
+            id="detail-modal"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSelectedProduct(null);
+            }}
+          >
+            <div className="bg-[#0b101c] w-full max-w-4xl rounded-2xl overflow-hidden border border-slate-800 shadow-2xl relative max-h-[92vh] flex flex-col">
+              {/* Header Cover or Embedded Video Preview */}
+              {selectedProduct.isVideo && selectedProduct.videoEmbedUrl && (selectedProduct.videoEmbedUrl.includes('youtube.com/embed') || selectedProduct.videoEmbedUrl.includes('vimeo.com/video')) ? (
+                <div className="bg-black">
+                  <div className="px-4 py-2.5 bg-[#090d16] border-b border-slate-800 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
+                      <Film className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="truncate">{selectedProduct.title}</span>
+                    </span>
                     <button
-                      onClick={() => openSafeExternalUrl(selectedProduct.videoEmbedUrl)}
-                      className="shrink-0 ml-2 text-[10px] bg-amber-500/25 hover:bg-amber-500/40 text-amber-300 font-bold px-2.5 py-1 rounded border border-amber-500/40 cursor-pointer transition-all"
+                      type="button"
+                      onClick={() => setSelectedProduct(null)}
+                      className="bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white w-7 h-7 rounded-full flex items-center justify-center text-xs border border-slate-800 cursor-pointer shrink-0"
                     >
-                      เปิดแท็บใหม่ทันที ↗
+                      ✕
                     </button>
                   </div>
-
-                  {/* Embedded Video Player Iframe (Responsive Aspect Ratio) */}
-                  <div className="w-full bg-black relative flex items-center justify-center min-h-[340px] max-h-[55vh] overflow-hidden">
-                    <div className="w-full aspect-video max-h-[55vh]">
-                      <iframe
-                        src={selectedProduct.videoEmbedUrl}
-                        title={selectedProduct.title}
-                        className="w-full h-full border-0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-                        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation allow-downloads"
-                        referrerPolicy="no-referrer-when-downgrade"
-                        allowFullScreen
-                        scrolling="no"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Video Title Bar */}
-                  <div className="p-4 bg-gradient-to-t from-[#0b101c] to-[#090d16] border-b border-gray-800 flex items-center justify-between">
-                    <div className="space-y-0.5">
-                      <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] px-2.5 py-0.5 rounded-md font-bold uppercase flex items-center gap-1 w-max">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                        ปลดล็อกสิทธิ์เข้าชมแล้ว • {selectedProduct.category}
-                      </span>
-                      <h3 className="text-lg sm:text-xl font-black text-white leading-tight font-sans tracking-tight">
-                        {selectedProduct.title}
-                      </h3>
-                    </div>
+                  <div className="w-full aspect-video max-h-[50vh] bg-black">
+                    <iframe
+                      src={selectedProduct.videoEmbedUrl}
+                      title={selectedProduct.title}
+                      className="w-full h-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                      referrerPolicy="no-referrer-when-downgrade"
+                      allowFullScreen
+                    />
                   </div>
                 </div>
               ) : (
-                /* LOCKED: CINEMA PREVIEW SCREEN REQUIRING CONDITIONS */
-                <div className="relative min-h-[300px] sm:min-h-[340px] select-none bg-gray-950 flex flex-col justify-center items-center text-center p-6 overflow-hidden">
-                  {/* Background Poster with Blur */}
+                <div className="relative h-48 sm:h-56 bg-slate-950">
                   {selectedProduct.isHtmlImage && selectedProduct.htmlImage ? (
-                    <div 
-                      className="absolute inset-0 [&>img]:w-full [&>img]:h-full [&>img]:object-cover opacity-20 blur-md scale-110"
+                    <div
+                      className="w-full h-full [&>img]:w-full [&>img]:h-full [&>img]:object-cover opacity-80"
                       dangerouslySetInnerHTML={{ __html: selectedProduct.htmlImage }}
                     />
                   ) : (
                     <img
-                      src={selectedProduct.imageUrl || null}
+                      src={selectedProduct.imageUrl || modalMeta.fallbackImage}
                       alt={selectedProduct.title}
-                      className="absolute inset-0 w-full h-full object-cover opacity-20 blur-md scale-110"
+                      className="w-full h-full object-cover opacity-80"
                       referrerPolicy="no-referrer"
                       data-original-drive-id={getGoogleDriveId(selectedProduct.imageUrl || '') || undefined}
                       onError={handleImageError}
                     />
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-b from-[#0b101c]/80 via-[#0b101c]/90 to-[#0b101c]" />
-                  
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#0b101c] via-[#0b101c]/40 to-transparent" />
+
                   <button
+                    type="button"
                     onClick={() => setSelectedProduct(null)}
-                    className="absolute top-4 right-4 bg-black/60 hover:bg-black/90 text-gray-400 hover:text-white w-8 h-8 rounded-full flex items-center justify-center text-sm border border-gray-800 cursor-pointer select-none transition-all duration-200 shadow-md font-sans z-10"
+                    className="absolute top-4 right-4 bg-black/70 hover:bg-black text-slate-300 hover:text-white w-8 h-8 rounded-full flex items-center justify-center text-sm border border-slate-700 cursor-pointer"
                   >
                     ✕
                   </button>
 
-                  {/* Lock Screen Center Content */}
-                  <div className="relative z-10 max-w-lg mx-auto space-y-3.5">
-                    <div className="w-16 h-16 rounded-full bg-amber-500/10 border-2 border-amber-500/40 flex items-center justify-center mx-auto shadow-lg shadow-amber-500/10 animate-bounce">
-                      <Lock className="w-8 h-8 text-amber-500" />
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[10px] px-3 py-0.5 rounded-full font-bold uppercase">
-                        🔒 สิทธิ์การรับชมภาพยนตร์ถูกจำกัด
-                      </span>
-                      <h3 className="text-xl sm:text-2xl font-black text-white leading-tight font-sans tracking-tight">
-                        {selectedProduct.title}
-                      </h3>
-                    </div>
-
-                    <p className="text-xs sm:text-sm text-gray-300 font-light leading-relaxed">
-                      ภาพยนตร์เรื่องนี้ต้องทำตามเงื่อนไขก่อนเข้าชมฟรี: ทำภารกิจคลิกสปอนเซอร์ 5 ครั้ง หรือสนับสนุนค่าน้ำชาเพื่อรับรหัส VIP
-                    </p>
-
-                    <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
-                      <button
-                        onClick={() => {
-                          setPendingUnlockProduct(selectedProduct);
-                          setClickedSponsors([]);
-                          setPaymentTxId('');
-                          setUnlockVipCode('');
-                          setUploadedSlipUrl(null);
-                          setShowVipCodeSuccess(null);
-                          setAiVerificationLogs([]);
-                          setActiveUnlockTab('Sponsors');
-                        }}
-                        className="w-full sm:w-auto bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs sm:text-sm px-6 py-3 rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20 active:scale-95 transition-all"
-                      >
-                        <Unlock className="w-4 h-4 text-black" />
-                        ทำตามเงื่อนไขเพื่อปลดล็อกดูหนังฟรี 🔓
-                      </button>
-                    </div>
+                  <div className="absolute bottom-4 left-6 right-6 space-y-1">
+                    <span className="text-xs font-semibold text-amber-400 block">
+                      {modalMeta.label}
+                    </span>
+                    <h3 className="text-xl sm:text-2xl font-bold text-white leading-tight tracking-tight">
+                      {selectedProduct.title}
+                    </h3>
                   </div>
                 </div>
-              )
-            ) : (
-              <div className="relative h-48 sm:h-56 select-none bg-gray-950">
-                {selectedProduct.isHtmlImage && selectedProduct.htmlImage ? (
-                  <div 
-                    className="w-full h-full [&>img]:w-full [&>img]:h-full [&>img]:object-cover opacity-80"
-                    dangerouslySetInnerHTML={{ __html: selectedProduct.htmlImage }}
-                  />
-                ) : (
-                  <img
-                    src={selectedProduct.imageUrl || null}
-                    alt={selectedProduct.title}
-                    className="w-full h-full object-cover opacity-80"
-                    referrerPolicy="no-referrer"
-                    data-original-drive-id={getGoogleDriveId(selectedProduct.imageUrl || '') || undefined}
-                    onError={handleImageError}
-                  />
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0b101c] via-[#0b101c]/40 to-transparent" />
-                
-                <button
-                  onClick={() => setSelectedProduct(null)}
-                  className="absolute top-4 right-4 bg-black/60 hover:bg-black/90 text-gray-400 hover:text-white w-8 h-8 rounded-full flex items-center justify-center text-sm border border-gray-800 cursor-pointer select-none transition-all duration-200 shadow-md font-sans"
-                >
-                  ✕
-                </button>
+              )}
 
-                <div className="absolute bottom-4 left-6 space-y-1">
-                  <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[10px] px-3 py-0.5 rounded-md font-bold uppercase backdrop-blur-sm shadow-sm select-none">
-                    {selectedProduct.category}
-                  </span>
-                  <h3 className="text-xl sm:text-2xl font-black text-white leading-tight font-sans tracking-tight">
-                    {selectedProduct.title}
-                  </h3>
-                </div>
-              </div>
-            )}
-
-            {/* Core details body */}
-            <div className="p-6 sm:p-8 space-y-5 overflow-y-auto flex-1">
-              
-              {/* Short Description (คำโปรย) */}
-              <div className="space-y-1.5">
-                <h4 className="text-[10px] font-bold text-amber-500 uppercase tracking-widest block font-sans select-none">
-                  คำโปรยนำ (Brief Description)
-                </h4>
-                <SafeHtmlContent htmlContent={selectedProduct.description} />
-              </div>
-
-              {/* Detailed Description via HTML rendering */}
-              {selectedProduct.detailedDescription && (
+              {/* Body Details */}
+              <div className="p-6 space-y-5 overflow-y-auto flex-1">
                 <div className="space-y-1.5">
-                  <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block font-sans select-none">
-                    รายละเอียดเจาะลึก (Detailed Review)
+                  <h4 className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider">
+                    คำอธิบายเบื้องต้น
                   </h4>
-                  <SafeHtmlContent htmlContent={selectedProduct.detailedDescription} />
+                  <SafeHtmlContent htmlContent={selectedProduct.description} />
                 </div>
-              )}
 
-              {/* Grid Metadata metrics */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
-                <div className="bg-black/40 p-3 rounded-2xl border border-gray-850 select-none shadow-sm">
-                  <span className="text-[9px] text-gray-500 uppercase block">คะแนนความนิยม</span>
-                  <p className="text-xs font-black text-amber-500 flex items-center justify-center gap-1 mt-0.5 font-mono">
-                    <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-                    {selectedProduct.rating} / 5.0
-                  </p>
-                </div>
-                <div className="bg-black/40 p-3 rounded-2xl border border-gray-850 select-none shadow-sm">
-                  <span className="text-[9px] text-gray-500 uppercase block">{selectedProduct.isVideo ? 'ยอดเข้าชมสะสม' : 'ยอดโหลดสะสม'}</span>
-                  <p className="text-xs font-black text-emerald-400 flex items-center justify-center gap-1 mt-0.5 font-mono">
-                    {selectedProduct.isVideo ? <Play className="w-3.5 h-3.5 fill-emerald-400" /> : <Download className="w-3.5 h-3.5" />}
-                    {Number(selectedProduct.downloads).toLocaleString() || selectedProduct.downloads}
-                  </p>
-                </div>
-                <div className="bg-black/40 p-3 rounded-2xl border border-gray-850 select-none shadow-sm">
-                  <span className="text-[9px] text-gray-500 uppercase block">การเปิดรับชม</span>
-                  <p className="text-xs font-black text-amber-400 flex items-center justify-center gap-1 mt-0.5 font-mono">
-                    <Eye className="w-3.5 h-3.5" />
-                    {Number(selectedProduct.views).toLocaleString() || selectedProduct.views}
-                  </p>
-                </div>
-                <div className="bg-black/40 p-3 rounded-2xl border border-gray-850 select-none shadow-sm">
-                  <span className="text-[9px] text-gray-500 uppercase block">ความละเอียด / ขนาด</span>
-                  <p className="text-xs font-black text-indigo-400 mt-0.5">
-                    {selectedProduct.fileSize}
-                  </p>
-                </div>
-              </div>
-
-              {/* Antivirus stamp certified to reinforce safety */}
-              <div className="bg-emerald-950/20 border border-emerald-900/40 p-4 rounded-2xl text-xs text-emerald-400 flex items-center gap-3">
-                <div className="w-8 h-8 rounded-full bg-emerald-500/25 flex items-center justify-center shrink-0">
-                  ✔
-                </div>
-                <div className="space-y-0.5 font-sans leading-relaxed">
-                  <h4 className="font-extrabold text-white text-[11px]">ระบบเสถียรภาพสูง ลิงก์ตรงความเร็วสูง ปลอดภัย 100%</h4>
-                  <p className="text-gray-400 text-[10px]">ตรวจสอบและสตรีมผ่านระบบแคชความเร็วสูง มั่นใจรับชมและดาวน์โหลดได้ไม่มีสะดุด</p>
-                </div>
-              </div>
-
-              {/* Modal footer download actions */}
-              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-gray-850 pt-4">
-                <button
-                  onClick={() => setSelectedProduct(null)}
-                  className="bg-gray-900 hover:bg-gray-800 text-gray-400 text-xs font-bold py-2.5 px-5 rounded-xl cursor-pointer"
-                >
-                  ย้อนกลับสู่คลัง
-                </button>
-
-                {selectedProduct.videoEmbedUrl && unlockedProductIds.includes(selectedProduct.id) && (
-                  <button
-                    onClick={() => openSafeExternalUrl(selectedProduct.videoEmbedUrl)}
-                    className="bg-gray-800 hover:bg-gray-700 text-amber-400 border border-amber-500/30 text-xs font-bold py-2.5 px-4 rounded-xl cursor-pointer flex items-center gap-1.5 shadow-sm transition-all"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    เปิดแท็บเล่นหนังเต็มจอ ↗
-                  </button>
+                {selectedProduct.detailedDescription && (
+                  <div className="space-y-1.5">
+                    <h4 className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                      รายละเอียดเพิ่มเติม
+                    </h4>
+                    <SafeHtmlContent htmlContent={selectedProduct.detailedDescription} />
+                  </div>
                 )}
 
-                <button
-                  onClick={() => triggerDownloadAction(selectedProduct)}
-                  className={`text-xs font-black py-2.5 px-6 rounded-xl cursor-pointer flex items-center gap-1.5 shadow-md active:scale-95 transition-all text-center border-none ${
-                    unlockedProductIds.includes(selectedProduct.id)
-                      ? 'bg-emerald-500 hover:bg-emerald-600 text-black shadow-emerald-500/10'
-                      : 'bg-amber-500 hover:bg-amber-600 text-black shadow-amber-500/10'
-                  }`}
-                >
-                  {unlockedProductIds.includes(selectedProduct.id) ? (
-                    <>
-                      <Download className="w-4.5 h-4.5 text-black" />
-                      {selectedProduct.isVideo ? 'ดาวน์โหลด / ลิงก์สำรอง' : 'เริ่มดาวน์โหลดไฟล์จริง'}
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-4.5 h-4.5 text-black" />
-                      {selectedProduct.isVideo ? '🔒 ปลดล็อกเพื่อเข้าดูหนังฟรี' : '🔒 ปลดล็อกเพื่อดาวน์โหลดฟรี'}
-                    </>
-                  )}
-                </button>
-              </div>
-
-            </div>
-
-          </div>
-        </div>
-      )}
-
-      {/* ------------------------------------------------------------- */}
-      {/* POPUP: RESTRICTED ACCESS & MULTI-OPTION UNLOCKING SYSTEM 🔒 */}
-      {/* ------------------------------------------------------------- */}
-      {pendingUnlockProduct && (
-        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-fadeIn" id="unlock-modal">
-          <div className="bg-[#0b101c] w-full max-w-lg rounded-3xl overflow-hidden border border-amber-500/20 shadow-2xl relative animate-scaleUp my-8">
-            
-            {/* Header Lock Icon Banner */}
-            <div className="p-6 bg-gradient-to-b from-[#151c2d] to-[#0b101c] border-b border-gray-800 text-center select-none" id="unlock-header">
-              
-              <button
-                onClick={() => setPendingUnlockProduct(null)}
-                className="absolute top-4 right-4 bg-black/40 hover:bg-black/80 text-gray-400 hover:text-white w-8 h-8 rounded-full flex items-center justify-center text-sm border border-gray-800 cursor-pointer transition-all duration-200"
-                title="ปิด"
-                id="close-unlock-modal-btn"
-              >
-                ✕
-              </button>
-
-              <div className="inline-flex p-3 bg-amber-500/10 border border-amber-500/30 text-amber-500 rounded-full mb-3.5 shadow-sm">
-                <Lock className="w-6 h-6 animate-pulse" />
-              </div>
-
-              <span className="bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] px-3 py-1 rounded-md font-bold uppercase block w-max mx-auto mb-2 tracking-wider">
-                สิทธิ์การเข้าถึงถูกจำกัด
-              </span>
-
-              <h3 className="text-lg sm:text-xl font-bold text-white leading-tight font-sans tracking-tight">
-                กรุณาปลดล็อกเพื่อเข้าชม / ดาวน์โหลดฟรี
-              </h3>
-              
-              <p className="text-gray-450 text-xs mt-1.5 font-light">
-                เพื่อเสพสิทธิ์หรือรับไฟล์: <span className="text-amber-400 font-medium font-mono text-[11px] bg-black/30 px-1.5 py-0.5 rounded">{pendingUnlockProduct.title}</span>
-              </p>
-            </div>
-
-            {/* Selector Tabs for Method 1 vs Method 2 */}
-            <div className="flex border-b border-gray-850 bg-[#090d18] p-1 gap-1" id="unlock-tabs-row">
-              <button
-                type="button"
-                id="tab-sponsors-btn"
-                onClick={() => setActiveUnlockTab('Sponsors')}
-                className={`flex-1 py-3 text-center text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer border-none ${
-                  activeUnlockTab === 'Sponsors'
-                    ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/10'
-                    : 'text-gray-400 hover:text-white hover:bg-gray-900/60'
-                }`}
-              >
-                <Flame className="w-3.5 h-3.5 shrink-0" />
-                <span>วิธี 1: ดูโฆษณาฟรี ({clickedSponsors.length}/5)</span>
-              </button>
-              
-              <button
-                type="button"
-                id="tab-teafee-btn"
-                onClick={() => setActiveUnlockTab('TeaFee')}
-                className={`flex-1 py-3 text-center text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer border-none ${
-                  activeUnlockTab === 'TeaFee'
-                    ? 'bg-orange-600 text-white shadow-lg shadow-orange-600/10'
-                    : 'text-gray-400 hover:text-white hover:bg-gray-900/60'
-                }`}
-              >
-                <Coffee className="w-3.5 h-3.5 shrink-0" />
-                <span>วิธี 2: สนับสนุนค่าน้ำชา</span>
-              </button>
-
-              <button
-                type="button"
-                id="tab-vip-btn"
-                onClick={() => setActiveUnlockTab('VipCode')}
-                className={`py-3 px-3 text-center text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer border-none ${
-                  activeUnlockTab === 'VipCode'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-gray-500 hover:text-white hover:bg-gray-900/60'
-                }`}
-                title="กรอกรหัส VIP"
-              >
-                <Unlock className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">กรอก VIP</span>
-              </button>
-            </div>
-
-            {/* Core Modal Scrollable Panel Body */}
-            <div className="p-5 sm:p-6 space-y-5 max-h-[50vh] overflow-y-auto" id="unlock-tabs-content">
-
-              {/* METHOD 1: SPONSORS CLICKING */}
-              {activeUnlockTab === 'Sponsors' && (
-                <div className="space-y-4 animate-fadeIn" id="method-sponsors-section">
-                  
-                  {/* Progress Header Indicator */}
-                  <div className="space-y-2">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="text-gray-400 font-medium">ความคืบหน้าการคลิกสปอนเซอร์:</span>
-                      <span className="text-amber-400 font-extrabold" id="sponsor-progress-text">{clickedSponsors.length} / 5 เว็บบอร์ด</span>
-                    </div>
-
-                    {/* 5-Segment Progress Bar */}
-                    <div className="grid grid-cols-5 gap-1.5" id="sponsor-progress-bar">
-                      {[1, 2, 3, 4, 5].map((idx) => {
-                        const isDone = clickedSponsors.includes(idx);
-                        return (
-                          <div
-                            key={idx}
-                            id={`progress-segment-${idx}`}
-                            className={`h-2 rounded-full transition-all ${
-                              isDone ? 'bg-amber-500 shadow-sm shadow-amber-500/20' : 'bg-gray-850'
-                            }`}
-                          />
-                        );
-                      })}
-                    </div>
+                {/* Metrics Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                  <div className="bg-[#070b13] p-3 rounded-xl border border-slate-800">
+                    <span className="text-[10px] text-slate-500 block">คะแนนรีวิว</span>
+                    <p className="text-xs font-bold text-amber-400 flex items-center justify-center gap-1 mt-1 font-mono tabular-nums">
+                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                      {selectedProduct.rating} / 5.0
+                    </p>
                   </div>
-
-                  {/* SPONSOR PREMIUM AD BANNER */}
-                  <div className="bg-[#070b13] border border-gray-805 rounded-2xl p-4 sm:p-5 relative overflow-hidden flex flex-col sm:flex-row items-center gap-4 group" id="sponsor-banner-card">
-                    <div className="absolute top-2 right-2 bg-amber-500/10 border border-amber-500/20 text-amber-500 text-[8px] px-1.5 py-0.5 rounded font-bold uppercase select-none">
-                      สปอนเซอร์โฆษณา
-                    </div>
-
-                    {/* Small visual on the left */}
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center shrink-0 shadow-lg group-hover:scale-105 transition-all">
-                      <Flame className="w-7 h-7 text-black animate-pulse" />
-                    </div>
-
-                    <div className="space-y-1 text-center sm:text-left">
-                      <h4 className="font-extrabold text-white text-xs sm:text-sm leading-snug">
-                        {clickedSponsors.length === 0 && "สมัครสมาชิกทดลองเทรดอันดับ 1 ระบบพรีเมี่ยม ฝากถอนง่าย คืนค่าคอมมิชชั่นสูง"}
-                        {clickedSponsors.length === 1 && "เว็บบอร์ดรีวิวหนังชนโรงฟรี ดูหนังชัดระดับ 4K สตรีมไร้โฆษณาแทรก"}
-                        {clickedSponsors.length === 2 && "VPS คลาวด์เสรีความเร็วสูงเพื่อเปิดบอท Forex EA 24 ชม. เสถียร ปลอดภัย"}
-                        {clickedSponsors.length === 3 && "สถาบันสอนเทคนิคเขียนสูตรระบบเทรดอัจฉริยะ และรับคู่มือเทรดฟรีวันนี้"}
-                        {clickedSponsors.length === 4 && "ดาวน์โหลดโปรแกรมจัดการออฟไลฟ์มีเดีย และเพลย์ลิสต์ช่องเคเบิลฟรี"}
-                        {clickedSponsors.length >= 5 && "ระบบบันทึกความครบถ้วนเรียบร้อยแล้ว! ผ่านเกณฑ์พฤติกรรมมนุษย์"}
-                      </h4>
-                      <p className="text-[10px] text-gray-500 leading-relaxed">
-                        {clickedSponsors.length < 5
-                          ? "กรุณากดเยี่ยมชมและสแกนหน้าเว็บสเป็ครักษาสิทธิให้ครบถ้วน 5 สปอนเซอร์ เพื่อยืนยันว่าคุณคือมนุษย์และสนับสนุนเซิร์ฟเวอร์"
-                          : "สิทธิ์ถูกปลอดล็อกเรียบร้อยแล้วถาวร คุณสามารถกดยืนยันดาวน์โหลดหลักด้านล่างได้ทันที"
-                        }
-                      </p>
-                    </div>
+                  <div className="bg-[#070b13] p-3 rounded-xl border border-slate-800">
+                    <span className="text-[10px] text-slate-500 block">ยอดใช้งาน / โหลด</span>
+                    <p className="text-xs font-bold text-emerald-400 mt-1 font-mono tabular-nums">
+                      {modalClicks.toLocaleString()}
+                    </p>
                   </div>
-
-                  {/* Sponsor Action Buttons */}
-                  <div className="space-y-3" id="sponsor-actions-area">
-                    {clickedSponsors.length < 5 ? (
-                      <div className="space-y-2">
-                        {/* Interactive dynamic clicker */}
-                        <button
-                          type="button"
-                          id="trigger-sponsor-click-btn"
-                          onClick={() => {
-                            const nextSponsorIndex = clickedSponsors.length + 1;
-                            if (!clickedSponsors.includes(nextSponsorIndex)) {
-                              // Open a realistic sponsor URL
-                              const sponsorUrls = [
-                                "https://th.gowt.net/ib54175",
-                                "https://go.finnix.co/xZrf/crud6alv?openExternalBrowser=1",
-                                "https://friend.money-thunder.com/px1v/96wsxf82",
-                                "https://goodmoneybygsb.go.link?adj_t=1wbzj84q&mission_id=6f4b6ee4-3948-48f1-ab2d-6594fa56ede5&ref=ebfe8238-6295-4b27-93fb-823742e1906a",
-                                "https://www.xmglobal.com/referral?token=MTKcgIwhVPRAksq6hx-X_w"
-                              ];
-                              const targetUrl = sponsorUrls[nextSponsorIndex - 1] || "https://google.com";
-                              window.open(targetUrl, '_blank');
-
-                              // Update count
-                              setClickedSponsors(prev => [...prev, nextSponsorIndex]);
-                              addLog('success', `สะสมคลิกสปอนเซอร์: สำเร็จรายที่ ${nextSponsorIndex} (${nextSponsorIndex}/5)`, `หน้าติดต่อ: ${targetUrl}`);
-                            }
-                          }}
-                          className="w-full bg-amber-500 hover:bg-amber-600 text-black font-extrabold text-xs py-3 px-4 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shadow-md shadow-amber-500/10 border-none"
-                        >
-                          <ExternalLink className="w-4 h-4 text-black shrink-0" />
-                          <span>
-                            {clickedSponsors.length === 0 && "👉 คลิกสปอนเซอร์ / ปลดล็อกขั้นตอนที่ 1"}
-                            {clickedSponsors.length === 1 && "👉 คลิกสปอนเซอร์ / ปลดล็อกขั้นตอนที่ 2"}
-                            {clickedSponsors.length === 2 && "👉 คลิกสปอนเซอร์ / ปลดล็อกขั้นตอนที่ 3"}
-                            {clickedSponsors.length === 3 && "👉 คลิกสปอนเซอร์ / ปลดล็อกขั้นตอนที่ 4"}
-                            {clickedSponsors.length === 4 && "👉 คลิกสปอนเซอร์ / ปลดล็อกของจริง (ขั้นตอนสุดท้าย)"}
-                          </span>
-                        </button>
-                        
-                        <p className="text-[10px] text-gray-500 text-center leading-relaxed font-light select-none">
-                          *ระบบจะเปิดหน้าสปอนเซอร์ในแท็บจำลองภายนอก กรุณาเปิดทิ้งไว้สักครู่เพื่อรักษาสิทธิ์
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="bg-emerald-950/20 border border-emerald-900/30 text-emerald-400 p-4 rounded-xl text-center space-y-2.5 select-none animate-fadeIn" id="sponsors-complete-card">
-                        <p className="font-bold text-xs">🎉 สปอนเซอร์เสร็จสิ้นแล้ว! ขอขอบคุณที่ช่วยเปิดโฆษณา</p>
-                        <button
-                          type="button"
-                          id="confirm-sponsor-unlock-btn"
-                          onClick={() => handleUnlockSuccess(pendingUnlockProduct, 'สปอนเซอร์สะสมครบ 5 ครั้ง')}
-                          className="w-full bg-emerald-500 hover:bg-emerald-650 text-black font-black text-xs py-2.5 px-4 rounded-xl cursor-pointer transition-all flex items-center justify-center gap-1.5 border-none"
-                        >
-                          <Unlock className="w-3.5 h-3.5 text-black" />
-                          <span>เริ่มเปิดชม / ดาวน์โหลดจริงทันที</span>
-                        </button>
-                      </div>
-                    )}
+                  <div className="bg-[#070b13] p-3 rounded-xl border border-slate-800">
+                    <span className="text-[10px] text-slate-500 block">ยอดเข้าชม</span>
+                    <p className="text-xs font-bold text-slate-200 mt-1 font-mono tabular-nums">
+                      {(Number(String(selectedProduct.views).replace(/[^0-9]/g, '')) || 0).toLocaleString()}
+                    </p>
                   </div>
-
-                  {/* Warning message block */}
-                  <div className="bg-amber-950/10 border border-amber-900/30 p-3 rounded-xl text-[10px] text-amber-500/95 flex items-start gap-2.5 leading-relaxed">
-                    <span className="shrink-0 text-xs">⚠️</span>
-                    <div>
-                      <h5 className="font-extrabold text-white text-[10px] mb-0.5">คำเตือนเกี่ยวกับระบบสปอนเซอร์:</h5>
-                      <p>โปรดอย่าบล็อกป๊อปอัปหากโปรแกรมค้นหาไม่ทำงาน คุณจำเป็นเปิดเยี่ยมชมเว็บโฆษณาครบสัปดาห์ละ 5 รายการ เพื่อสะสมค่าเกียรติยศส่งแบนด์สปีดสำหรับการรับไฟล์หนัง HD / EA บอท...</p>
-                    </div>
+                  <div className="bg-[#070b13] p-3 rounded-xl border border-slate-800">
+                    <span className="text-[10px] text-slate-500 block">ขนาด / รูปแบบ</span>
+                    <p className="text-xs font-bold text-indigo-300 mt-1 truncate">
+                      {selectedProduct.fileSize}
+                    </p>
                   </div>
-
                 </div>
-              )}
 
-              {/* METHOD 2: TEA FEE DONATION (TRUE MONEY QR + AI SLIP VERIFICATION) */}
-              {activeUnlockTab === 'TeaFee' && (
-                <div className="space-y-5 animate-fadeIn" id="method-teafee-section">
-                  
-                  {/* Segmented Amount selector */}
-                  <div className="space-y-1.5" id="amount-selector-group">
-                    <label className="text-[10px] text-orange-400 font-extrabold uppercase tracking-wider block">
-                      เลือกสนับสนุนค่าน้ำชาตามใจรัก เพื่อรับรหัส VIP:
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[19, 49, 99].map((amt) => {
-                        const isSelected = teaFeeAmount === amt;
-                        return (
-                          <button
-                            key={amt}
-                            type="button"
-                            id={`tea-amt-btn-${amt}`}
-                            onClick={() => {
-                              setTeaFeeAmount(amt);
-                              setPaymentTxId('');
-                              setShowVipCodeSuccess(null);
-                              setAiVerificationLogs([]);
-                            }}
-                            className={`py-3 px-2 rounded-2xl border text-center cursor-pointer transition-all flex flex-col justify-center items-center gap-1 outline-none ${
-                              isSelected
-                                ? 'bg-orange-600/10 border-orange-500 text-orange-400 font-bold shadow-md shadow-orange-500/10'
-                                : 'bg-black/30 border-gray-850 text-gray-400 hover:border-gray-800'
-                            }`}
-                          >
-                            <span className="text-base font-black font-mono leading-none">{amt} ฿</span>
-                            <span className="text-[9px] text-gray-500">
-                              {amt === 19 && "19 บาท (ชาร้อน)"}
-                              {amt === 49 && "49 บาท (ชาเขียว)"}
-                              {amt === 99 && "99 บาท (นมสดไข่มุก)"}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* OFFICIAL TRUEMONEY QR REPLICA CARD */}
-                  <div className="w-full max-w-sm mx-auto bg-gradient-to-b from-[#ff5722] to-[#ff3d00] rounded-3xl p-5 shadow-2xl border border-orange-500/20 text-center select-none" id="tmw-official-qr-card">
-                    {/* TrueMoney Corporation Header */}
-                    <div className="flex items-center justify-center gap-1.5 mb-3.5">
-                      {/* Logo Graphic */}
-                      <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 14h-2v-4h2v4zm0-6h-2V8h2v2z"/>
-                      </svg>
-                      <span className="text-white font-extrabold tracking-tighter text-sm uppercase">truemoney</span>
-                    </div>
-
-                    {/* White scanning cardboard container */}
-                    <div className="bg-white rounded-2xl p-5 flex flex-col items-center shadow-inner relative">
-                      {/* Interactive Scannable QR Code */}
-                      <div className="p-3 bg-white rounded-2xl border border-gray-100 w-44 h-44 flex items-center justify-center relative shadow-sm">
-                        <img
-                          src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=0b101c&bgcolor=ffffff&data=https://www.truemoney.com/a/Waiphot_Somphak_08X_XXX_1092_amount_${teaFeeAmount}`}
-                          alt="TrueMoney Payment QR Code"
-                          className="w-full h-full object-contain"
-                          referrerPolicy="no-referrer"
-                        />
-                        {/* Miniature floating central brand medallion */}
-                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 bg-[#ff5722] rounded-lg border-2 border-white flex items-center justify-center shadow-lg select-none pointer-events-none">
-                          <span className="text-white text-[9px] font-black leading-none">W</span>
-                        </div>
-                      </div>
-
-                      {/* Client Account Info Display */}
-                      <div className="mt-4 space-y-1 text-center w-full">
-                        <div className="text-gray-900 font-black text-sm sm:text-base tracking-tight" id="tmw-payee-name">
-                          ไวพจน์ โสมภา
-                        </div>
-                        <div className="text-gray-550 font-mono text-[11px] sm:text-xs tracking-widest font-semibold bg-gray-50 px-3 py-1 rounded-full inline-block select-all border border-gray-100">
-                          08*-***-1092
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Secure Assurance Badge Line */}
-                    <div className="mt-3.5 flex items-center justify-center gap-1.5 text-[9px] sm:text-[10px] text-white/95 font-medium tracking-wide">
-                      <ShieldCheck className="w-4 h-4 text-white shrink-0 animate-pulse" />
-                      <span>มั่นใจทุกการใช้จ่าย ดูแลความปลอดภัยโดยทรูมันนี่</span>
-                    </div>
-                  </div>
-
-                  <div className="text-center bg-[#070b13] border border-gray-850 p-3.5 rounded-2xl">
-                    <p className="text-white text-xs font-bold">
-                      ค่าน้ำชาสำหรับปลดล็อกสิทธิ์: <span className="text-orange-500 font-mono font-black text-sm">{teaFeeAmount} บาท</span>
-                    </p>
-                    <p className="text-[10px] text-gray-500 mt-1">
-                      สแกนชำระเงินตามยอดด้วยบัญชี <b>TrueMoney Wallet</b> และส่งภาพสลิปที่สำเร็จเสร็จข้างล่างเพื่อให้ AI ช่วยแกะข้อมูลความปลอดภัยและแจก VIP CODE
-                    </p>
-                  </div>
-
-                  {/* INTERACTIVE DRAG & DROP SLIP UPLOADER */}
-                  <div className="space-y-3">
-                    <label className="text-[10px] text-orange-400 font-extrabold uppercase tracking-widest block">
-                      อัปโหลดรูปภาพสลิปเพื่อยืนยันรายการ (DRAG-AND-DROP หรือคลิกเพื่อเลือกไฟล์):
-                    </label>
-
-                    {/* Drag and Drop Zone Container */}
-                    <div
-                      onDragEnter={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setIsDragActive(true);
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setIsDragActive(true);
-                      }}
-                      onDragLeave={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setIsDragActive(false);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setIsDragActive(false);
-
-                        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-                          const file = e.dataTransfer.files[0];
-                          if (file.type.startsWith('image/')) {
-                            const slipUrl = URL.createObjectURL(file);
-                            setUploadedSlipUrl(slipUrl);
-                            setPaymentTxId(file.name.substring(0, 14) || '50001234567890');
-                            
-                            // Trigger simulated AI Scan routine
-                            triggerAiOcrScanning(file.name);
-                          } else {
-                            alert("⚠️ กรุณาอัปโหลดไฟล์รูปภาพที่ถูกต้องเท่านั้น เช่น PNG, JPG, JPEG");
-                          }
-                        }
-                      }}
-                      className={`relative border-2 border-dashed rounded-3xl p-6 text-center transition-all flex flex-col items-center justify-center cursor-pointer min-h-[140px] select-none ${
-                        isDragActive
-                          ? 'border-orange-500 bg-orange-500/10 scale-[1.01]'
-                          : uploadedSlipUrl
-                            ? 'border-emerald-500/50 bg-[#070d14]'
-                            : 'border-gray-800 bg-[#070b13] hover:border-orange-500/40 hover:bg-black/20'
-                      }`}
-                      onClick={() => {
-                        document.getElementById('slip-file-input')?.click();
-                      }}
-                    >
-                      <input
-                        type="file"
-                        id="slip-file-input"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          if (e.target.files && e.target.files[0]) {
-                            const file = e.target.files[0];
-                            const slipUrl = URL.createObjectURL(file);
-                            setUploadedSlipUrl(slipUrl);
-                            setPaymentTxId(file.name.substring(0, 14) || '50001234567890');
-                            
-                            // Trigger simulated AI Scan routine
-                            triggerAiOcrScanning(file.name);
-                          }
-                        }}
-                      />
-
-                      {uploadedSlipUrl ? (
-                        <div className="flex flex-col items-center gap-3">
-                          <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-emerald-500/30 shadow-md">
-                            <img src={uploadedSlipUrl} alt="Snippet of slip preview" className="w-full h-full object-cover" />
-                            <div className="absolute inset-0 bg-black/40 flex items-center justify-center text-xs text-white">
-                              ✓ Slip
-                            </div>
-                          </div>
-                          <div className="space-y-0.5">
-                            <p className="text-emerald-400 font-extrabold text-xs">ไฟล์สลิปถูกนำเข้าเรียบร้อย!</p>
-                            <p className="text-[9px] text-gray-500">คลิกที่นี่เพื่อเปลี่ยนไฟล์รูปอื่น</p>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center gap-2.5">
-                          <div className="p-3 bg-gray-900 rounded-2xl group-hover:scale-110 transition-all text-gray-400">
-                            <Upload className="w-6 h-6 text-orange-500 animate-bounce" />
-                          </div>
-                          <div className="space-y-1">
-                            <p className="text-xs text-white font-bold">ลากสลิปมาวางที่นี่ หรือ เลือกรูปภาพสลิปการโอน</p>
-                            <p className="text-[10px] text-gray-500 max-w-xs mx-auto">
-                              เพื่อความรวดเร็ว ระบบ AI จะวิเคราะห์ข้อมูลสลิปโดยอัตโนมัติ ไม่ต้องคอยตรวจสอบมือ
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Or standard prompt options for testers */}
-                    {!uploadedSlipUrl && (
-                      <div className="flex justify-between items-center bg-gray-950/20 px-3 py-2.5 rounded-xl border border-gray-850/60 text-[10px] text-gray-400">
-                        <span>💡 ไม่มีรูปสลิปทดสอบ?</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            // Create a dummy image URL and fake trigger
-                            setUploadedSlipUrl("https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=simulate_slip");
-                            setPaymentTxId("50007894561230");
-                            triggerAiOcrScanning("mock_slip_truemoney_sandbox.png");
-                          }}
-                          className="bg-orange-600/10 hover:bg-orange-600/35 border border-orange-500/30 text-orange-400 font-bold px-3 py-1 rounded-md transition-all cursor-pointer select-none"
-                        >
-                          ⚡ คลิกเพื่อจำลองการแนบสลิปทดสอบ
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* AI PROCESS SCANNER PROGRESS INDICATOR */}
-                  {(isVerifyingPayment || aiVerificationLogs.length > 0) && (
-                    <div className="bg-[#040810] border border-orange-500/15 p-4 rounded-2xl space-y-3 animate-scaleUp" id="ai-engine-block">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5">
-                          <RefreshCw className={`w-4 h-4 text-orange-500 ${isVerifyingPayment ? 'animate-spin' : ''}`} />
-                          <span className="text-white text-xs font-black tracking-wide font-sans">
-                            {isVerifyingPayment ? '🤖 AI OCR ENGINE กำลังสแกนตรวจสอบสลิป...' : '🤖 AI OCR ENGINE ประมวลผลเสร็จสิ้น'}
-                          </span>
-                        </div>
-                        <span className="text-[9px] font-mono bg-orange-600/10 text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded font-bold uppercase">
-                          ACTIVE ENGINE 4.1
-                        </span>
-                      </div>
-
-                      {/* Display log strings stack */}
-                      <div className="bg-black/50 p-3 rounded-xl max-h-[140px] overflow-y-auto space-y-1.5 font-mono text-[9px] sm:text-[10px] leading-relaxed border border-gray-850/60" id="ai-ocr-output-console">
-                        {aiVerificationLogs.map((log, i) => {
-                          const isSuccessMsg = log.includes('✅') || log.includes('SUCCESS') || log.includes('สำเร็จ');
-                          const isWarningMsg = log.includes('⚠️') || log.includes('ตรวจพบ');
-                          return (
-                            <div key={i} className={`flex items-start gap-1 p-0.5 border-b border-gray-900 last:border-0 ${
-                              isSuccessMsg ? 'text-emerald-400' : isWarningMsg ? 'text-amber-400' : 'text-gray-400'
-                            }`}>
-                              <span className="text-[10px] shrink-0 text-gray-600">{i + 1}&gt;</span>
-                              <span className="break-all">{log}</span>
-                            </div>
-                          );
-                        })}
-                        {isVerifyingPayment && (
-                          <div className="flex items-center gap-1.5 text-orange-400 animate-pulse pt-1">
-                            <span className="w-1.5 h-1.5 bg-orange-500 rounded-full animate-ping" />
-                            <span>กำลังประมวลผลเซกเมนต์ถัดไป...</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* DISPLAY VIP CODE Noina2024 CARD ONCE SUCCESSFUL */}
-                  {showVipCodeSuccess && (
-                    <div className="bg-emerald-950/20 border border-emerald-500/40 p-5 rounded-3xl text-center space-y-4 animate-scaleUp scroll-mt-4" id="ai-vip-pass-container">
-                      <div className="inline-flex p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-full">
-                        <ShieldCheck className="w-6 h-6 animate-pulse" />
-                      </div>
-
-                      <div className="space-y-1">
-                        <h4 className="text-white font-black text-sm sm:text-base leading-snug">
-                          🎉 ตรวจสอบรายการสลิปและค่าน้ำชาเสร็จสิ้นสำเร็จ!
-                        </h4>
-                        <p className="text-[10px] sm:text-xs text-emerald-400">
-                          ระบบ AI ยืนยันยอดและแจกรหัส VIP สำหรับท่านเรียบร้อยแล้ว
-                        </p>
-                      </div>
-
-                      {/* Code frame */}
-                      <div className="bg-[#05110d] border-2 border-emerald-500/30 rounded-2xl p-4 max-w-xs mx-auto space-y-2.5 relative shadow-lg">
-                        <span className="text-[9px] text-gray-500 font-bold uppercase tracking-widest block">
-                          รหัสยืนยันตัวตน VIP PASSCODE คือ:
-                        </span>
-                        
-                        <div className="text-center font-mono font-black text-2xl tracking-widest text-[#10b981] bg-black/60 py-2.5 px-4 rounded-xl border border-emerald-505/20 block select-all">
-                          Noina2024
-                        </div>
-
-                        {/* Copy Code button */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText('Noina2024');
-                            alert('📋 คัดลอกรหัสผ่าน VIP "Noina2024" สำเร็จ! กรุณานำไปใส่ฝั่งแท็บ "กรอก VIP" เพื่อปลดล็อกเข้าเว็บ!');
-                            addLog('success', 'คัดลอกรหัสผ่านสำเร็จ!', 'คัดลอก VIP Code "Noina2024" สู่กระดานคัดลอกแล้ว');
-                          }}
-                          className="w-full bg-[#10b981] hover:bg-emerald-600 text-black font-extrabold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer border-none transition-all"
-                        >
-                          <Copy className="w-3.5 h-3.5 text-black" />
-                          <span>คัดลอกรหัส VIP</span>
-                        </button>
-                      </div>
-
-                      <div className="bg-gray-900/60 p-3 rounded-2xl border border-gray-850 max-w-sm mx-auto">
-                        <p className="text-[10px] sm:text-[11px] text-gray-300 leading-relaxed font-light">
-                          🔑 <b>ขั้นตอนถัดไป:</b> กดคัดลอกรหัส แล้วคลิกไปที่แถว <b>"กรอก VIP"</b> ด้านบน นำรหัสนี้ไปกรอกเพื่อปลดล็อกลิงก์ดาวน์โหลดหนัง/ซอฟต์แวร์ทันที
-                        </p>
-                        
-                        <button
-                          type="button"
-                          onClick={() => setActiveUnlockTab('VipCode')}
-                          className="mt-2 text-indigo-400 hover:text-indigo-300 font-black text-[11px] hover:underline bg-none border-none cursor-pointer flex items-center justify-center gap-1 mx-auto"
-                        >
-                          <span>👉 คลิกไปแท็บ "กรอก VIP" ทันที</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
+                {/* Safety Notice */}
+                <div className="bg-emerald-950/20 border border-emerald-500/20 p-3.5 rounded-xl text-xs text-emerald-300 flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <p className="text-slate-300 text-[11px] leading-relaxed">
+                    ลิงก์ปลายทางจะเปิดในแท็บใหม่โดยตรง (<code className="text-emerald-300">noopener, noreferrer</code>) จากแหล่งข้อมูลที่ระบุในฐานข้อมูล Google Sheets
+                  </p>
                 </div>
-              )}
 
-              {/* METHOD 3: VIP PASS CODE BYPASS */}
-              {activeUnlockTab === 'VipCode' && (
-                <div className="space-y-4 animate-fadeIn" id="method-vip-section">
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] text-gray-400 font-extrabold uppercase tracking-wider block">
-                      กรอกรหัส VIP สำหรับผู้ดูแลหรือผู้สนับสนุนกุญแจช่องทางพิเศษ:
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="ป้อนรหัส VIP เช่น Noina2024"
-                      value={unlockVipCode}
-                      onChange={(e) => setUnlockVipCode(e.target.value)}
-                      className="w-full bg-[#070b13] border border-gray-850 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl px-3 py-2 text-xs font-mono text-indigo-400 placeholder-gray-650 outline-none transition-all"
-                      id="unlock-vip-code-input"
-                    />
-                    <p className="text-[9px] text-gray-500 font-light leading-relaxed">
-                      *รหัส VIP สามารถรับได้ฟรีจากการสแกน TrueMoney บริจาคค่าน้ำชาแล้วส่งหลักฐานสลิปให้ AI ตรวจสอบในแท็บ <b>"สนับสนุนค่าน้ำชา"</b>
-                    </p>
-                  </div>
-
+                {/* Modal Footer Actions */}
+                <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-800 pt-4">
                   <button
                     type="button"
-                    id="submit-vip-code-btn"
-                    onClick={() => {
-                      const trimmedCode = unlockVipCode.trim().toUpperCase();
-                      if (!trimmedCode) {
-                        alert("⚠️ กรุณากรอกรหัสผ่าน VIP ก่อนกดยืนยัน!");
-                        return;
-                      }
-
-                      const validCodes = ['VIP999', 'TRUE19', 'FREE', 'HUBFREE', 'ADMIN', 'NOINA2024'];
-                      if (validCodes.includes(trimmedCode) || trimmedCode.startsWith('VIP') || trimmedCode === 'NOINA2024') {
-                        handleUnlockSuccess(pendingUnlockProduct, `รหัส VIP ถูกต้อง (${trimmedCode})`);
-                      } else {
-                        alert("❌ รหัสผ่านคีย์ VIP ไม่ถูกต้อง! กรุณากรอกรหัส VIP 'Noina2024' ที่ได้รับหลังจากส่งตรวจสลิปค่าน้ำชา");
-                      }
-                    }}
-                    className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-all border-none font-sans"
+                    onClick={() => setSelectedProduct(null)}
+                    className="bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-semibold py-2.5 px-5 rounded-xl cursor-pointer transition-colors"
                   >
-                    <Unlock className="w-3.5 h-3.5 text-white" />
-                    <span>ยืนยันปลดล็อกด้วยรหัสผ่าน VIP 🔓</span>
+                    ปิดหน้าต่าง
                   </button>
+
+                  {modalUrl ? (
+                    <a
+                      href={modalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => handleTrackItemClick(selectedProduct, modalMeta.actionLabel, modalUrl)}
+                      className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold py-2.5 px-6 rounded-xl inline-flex items-center gap-2 transition-colors no-underline"
+                    >
+                      {modalCatKey === 'Entertainment' ? (
+                        <Play className="w-4 h-4 fill-slate-950" />
+                      ) : modalCatKey === 'Trading' ? (
+                        <Wrench className="w-4 h-4" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                      <span>{modalMeta.actionLabel}</span>
+                      <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="bg-slate-800 text-slate-500 border border-slate-700 text-xs font-bold py-2.5 px-6 rounded-xl cursor-not-allowed"
+                    >
+                      เร็วๆ นี้
+                    </button>
+                  )}
                 </div>
-              )}
-
+              </div>
             </div>
-
-            {/* Modal Actions Footer */}
-            <div className="flex justify-between items-center bg-[#070b13] px-6 py-4 border-t border-gray-850" id="unlock-modal-footer">
-              <span className="text-[10px] text-gray-500 select-none flex items-center gap-1.5 font-light">
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-500" />
-                ระบบประมวลผลความปลอดภัยส่วนบุคคล
-              </span>
-              
-              <button
-                type="button"
-                id="cancel-unlock-btn"
-                onClick={() => setPendingUnlockProduct(null)}
-                className="bg-gray-900 hover:bg-gray-805 text-gray-400 hover:text-white text-xs font-bold py-1.5 px-3.5 rounded-lg border-none cursor-pointer transition-all"
-              >
-                ยกเลิกปลดล็อก
-              </button>
-            </div>
-
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* Global Interactive Page Footer */}
-      <footer className="mt-auto bg-[#0b101c] border-t border-gray-850 py-5 select-none text-center text-xs text-gray-500 leading-relaxed font-sans">
-        <p className="font-semibold text-gray-450">&copy; 2026 HUB FREE - พอร์ทัลหนังและคลังซอฟต์แวร์เสรี แหล่งบันเจิดสวรรค์ของนักพัฒนา</p>
-        <p className="text-[10px] text-gray-600">รันระบบจัดเก็บแถวข้อมูลสด API สะพาน Google Sheets Pro v4. ตรวจความปลอดภัยโดย AI Studio Container Engine</p>
+      {/* Toast Notification Stack */}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+
+      {/* Clean Page Footer */}
+      <footer className="mt-auto bg-[#0b101c] border-t border-slate-800/80 py-5 text-center text-xs text-slate-500 leading-relaxed">
+        <p className="font-semibold text-slate-300">
+          &copy; {new Date().getFullYear()} All-in-One Hub — คลัง Freeware &amp; Open Source, เครื่องมือช่วยเทรด Forex/Gold และสื่อความบันเทิง
+        </p>
+        <p className="text-[11px] text-slate-500 mt-1">
+          เชื่อมต่อฐานข้อมูลผ่าน Google Sheets และ Google Apps Script Webhook
+        </p>
       </footer>
     </div>
   );
