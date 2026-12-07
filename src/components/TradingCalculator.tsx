@@ -606,6 +606,45 @@ export const TradingCalculator: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Educational Formula Guide & FAQ for Trading Risk Management */}
+      <div className="border-t border-gray-800/80 pt-5 grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs text-gray-300 leading-relaxed">
+        <div className="bg-[#070b13] border border-gray-800 rounded-xl p-4 space-y-2.5">
+          <h4 className="text-sm font-bold text-white">สูตรคำนวณและหลักบริหารความเสี่ยงที่ใช้จริง</h4>
+          <p className="text-gray-400">
+            การกำหนดขนาด Lot ที่เหมาะสมช่วยจำกัดความเสียหายเมื่อราคาเคลื่อนที่ผิดทาง โดยเฉพาะในตลาดทองคำ (XAUUSD) ที่มีความผันผวนสูง:
+          </p>
+          <ul className="space-y-1.5 text-gray-300 list-disc pl-4">
+            <li>
+              <strong className="text-amber-400">สูตร Lot Size:</strong> (ขนาดพอร์ต × % ความเสี่ยง) ÷ (ระยะ Stop Loss × มูลค่าต่อหน่วยของ 1 Lot)
+            </li>
+            <li>
+              <strong className="text-amber-400">สูตรกำไร/ขาดทุนทองคำ (XAUUSD):</strong> ส่วนต่างราคาต่อออนซ์ × จำนวน Lot × 100 ออนซ์ (สำหรับบัญชี Standard)
+            </li>
+            <li>
+              <strong className="text-amber-400">การแปลงหน่วย:</strong> สำหรับทองคำทศนิยม 2 ตำแหน่ง 1.00 USD = 10 Pips = 100 Points
+            </li>
+          </ul>
+        </div>
+
+        <div className="bg-[#070b13] border border-gray-800 rounded-xl p-4 space-y-2.5">
+          <h4 className="text-sm font-bold text-white">คำถามที่พบบ่อย (FAQ)</h4>
+          <div className="space-y-2">
+            <div>
+              <p className="font-semibold text-gray-200">ควรตั้งความเสี่ยง (% Risk) กี่เปอร์เซ็นต์ต่อออเดอร์?</p>
+              <p className="text-gray-400">
+                มาตรฐานการบริหารพอร์ตที่ได้รับความนิยมคือ 0.5%–2% ต่อหนึ่งออเดอร์ เพื่อให้พอร์ตสามารถทนต่อช่วงขาดทุนต่อเนื่องได้โดยไม่กระทบสภาพจิตใจ
+              </p>
+            </div>
+            <div>
+              <p className="font-semibold text-gray-200">ผลคำนวณรวมค่า Spread และ Swap แล้วหรือยัง?</p>
+              <p className="text-gray-400">
+                ตัวเลขเป็นการคำนวณจากส่วนต่างราคาสุทธิ ยังไม่รวมค่า Spread, Commission หรือ Swap ของแต่ละโบรกเกอร์ ควรเผื่อต้นทุนดังกล่าวไว้ในการวางแผนเสมอ
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
   );
 };

@@ -19,7 +19,10 @@ import {
 } from './lib/firebase';
 import { SpreadsheetFile, Worksheet, ActivityLog, HubItem } from './types';
 import { mockSpreadsheets } from './data/mockSpreadsheets';
+import { ORIGINAL_ARTICLES } from './data/articles';
 import { TradingCalculator } from './components/TradingCalculator';
+import { ArticlesSection } from './components/ArticlesSection';
+import { LegalPagesView, LegalPageKey } from './components/LegalPagesView';
 import { ToastContainer, ToastMessage } from './components/ToastContainer';
 import {
   APPS_SCRIPT_URL,
@@ -683,32 +686,37 @@ function SafeHtmlContent({ htmlContent, className = '' }: SafeHtmlContentProps) 
 // 3. ศูนย์รวมความบันเทิง (Entertainment) — ลิงก์รวมความบันเทิงและสื่อส่วนตัว
 // =========================================================================
 export type MainCategoryKey = 'Software' | 'Trading' | 'Entertainment';
+export type ActionLabelType = 'เว็บไซต์ผู้พัฒนา' | 'ดูข้อมูลเครื่องมือ' | 'ไปยังแหล่งเผยแพร่';
+
+const LEGAL_PAGES: LegalPageKey[] = ['About', 'Contact', 'Privacy', 'Disclaimer'];
+const isLegalPage = (tab: string): tab is LegalPageKey =>
+  (LEGAL_PAGES as string[]).includes(tab);
 
 const CATEGORY_META: Record<
   MainCategoryKey,
   {
     label: string;
     shortLabel: string;
-    actionLabel: 'ดาวน์โหลดไฟล์' | 'ใช้งานเครื่องมือ' | 'เปิดดูวิดีโอ';
+    actionLabel: ActionLabelType;
     fallbackImage: string;
   }
 > = {
   Software: {
     label: 'คลังซอฟต์แวร์',
     shortLabel: 'คลังซอฟต์แวร์',
-    actionLabel: 'ดาวน์โหลดไฟล์',
+    actionLabel: 'เว็บไซต์ผู้พัฒนา',
     fallbackImage: '/src/assets/images/hub_software_opensource_1796311368491.jpg',
   },
   Trading: {
     label: 'เครื่องมือ & บอทเทรด',
     shortLabel: 'เครื่องมือ & บอทเทรด',
-    actionLabel: 'ใช้งานเครื่องมือ',
+    actionLabel: 'ดูข้อมูลเครื่องมือ',
     fallbackImage: '/src/assets/images/hub_trading_gold_1796311368436.jpg',
   },
   Entertainment: {
     label: 'ศูนย์รวมความบันเทิง',
     shortLabel: 'ศูนย์รวมความบันเทิง',
-    actionLabel: 'เปิดดูวิดีโอ',
+    actionLabel: 'ไปยังแหล่งเผยแพร่',
     fallbackImage: '/src/assets/images/hub_entertainment_media_1796311367720.jpg',
   },
 };
@@ -886,8 +894,80 @@ export const GLOBAL_DEFAULT_FIREBASE_CONFIG =
 export const GLOBAL_DEFAULT_GOOGLE_CLIENT_ID = ((import.meta as any).env?.VITE_DEFAULT_GOOGLE_CLIENT_ID) || '';
 
 export default function App() {
-  // Navigation tabs (Home, Software, Trading, Entertainment, Donate, SheetsConfig)
-  const [activeTab, setActiveTab] = useState<string>('Home');
+  // Navigation tabs (Home, Articles, Software, Trading, Entertainment, Donate, About, Contact, Privacy, Disclaimer, SheetsConfig)
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('article')) return 'Articles';
+    const pageParam = (params.get('page') || '').toLowerCase();
+    const map: Record<string, string> = {
+      articles: 'Articles',
+      software: 'Software',
+      trading: 'Trading',
+      entertainment: 'Entertainment',
+      donate: 'Donate',
+      about: 'About',
+      contact: 'Contact',
+      privacy: 'Privacy',
+      disclaimer: 'Disclaimer',
+    };
+    return map[pageParam] || 'Home';
+  });
+
+  // Active article reader slug (synced with ?article=<slug>)
+  const [selectedArticleSlug, setSelectedArticleSlug] = useState<string | null>(() => {
+    return new URLSearchParams(window.location.search).get('article');
+  });
+
+  // Sync active tab and article slug to browser URL query parameters & page title
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (activeTab === 'Home') {
+        url.searchParams.delete('page');
+        url.searchParams.delete('article');
+      } else if (activeTab === 'Articles') {
+        url.searchParams.set('page', 'articles');
+        if (selectedArticleSlug) {
+          url.searchParams.set('article', selectedArticleSlug);
+        } else {
+          url.searchParams.delete('article');
+        }
+      } else if (activeTab !== 'SheetsConfig') {
+        url.searchParams.set('page', activeTab.toLowerCase());
+        url.searchParams.delete('article');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history API restrictions
+    }
+
+    const titleMap: Record<string, string> = {
+      Home: 'All-in-One Hub — บทความการเทรด เครื่องมือคำนวณ และคลังซอฟต์แวร์ Open Source',
+      Articles: 'บทความและคู่มือการเทรด Forex/Gold & Open Source | All-in-One Hub',
+      Software: 'คลังซอฟต์แวร์ Freeware & Open Source | All-in-One Hub',
+      Trading: 'เครื่องคำนวณ Lot Size, กำไรทองคำ XAUUSD & เครื่องมือเทรด | All-in-One Hub',
+      Entertainment: 'ศูนย์รวมสื่อความบันเทิงและภาพยนตร์ Open Movie | All-in-One Hub',
+      Donate: 'สนับสนุนโครงการ | All-in-One Hub',
+      About: 'เกี่ยวกับเรา (About Us) | All-in-One Hub',
+      Contact: 'ติดต่อเรา (Contact Us) | All-in-One Hub',
+      Privacy: 'นโยบายความเป็นส่วนตัว (Privacy Policy) | All-in-One Hub',
+      Disclaimer: 'ข้อจำกัดความรับผิดชอบ (Disclaimer) | All-in-One Hub',
+    };
+    if (activeTab === 'Articles' && selectedArticleSlug) {
+      const foundArticle = ORIGINAL_ARTICLES.find((a) => a.slug === selectedArticleSlug);
+      if (foundArticle) {
+        document.title = `${foundArticle.title} | All-in-One Hub`;
+        return;
+      }
+    }
+    document.title = titleMap[activeTab] || titleMap.Home;
+  }, [activeTab, selectedArticleSlug]);
+
+  const navigateToTab = useCallback((tab: string, articleSlug: string | null = null) => {
+    setActiveTab(tab);
+    setSelectedArticleSlug(articleSlug);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   // Authentication states
   const [user, setUser] = useState<User | null>(null);
@@ -995,7 +1075,9 @@ export default function App() {
             serialized.includes('Pre-activated') ||
             serialized.includes('24-hds') ||
             serialized.includes('Bypass Premium') ||
-            serialized.includes('playmogo.com');
+            serialized.includes('playmogo.com') ||
+            serialized.includes('Coming Soon') ||
+            serialized.includes('Personal Finance & Trade Journal');
           if (hasLegacyMock || (savedDefault.sheets?.['All Products']?.length || 0) < 2) {
             savedDefault.sheets['All Products'] = defaultMock.sheets['All Products'];
             savedDefault.sheets['Donation Logs'] = defaultMock.sheets['Donation Logs'];
@@ -2307,7 +2389,7 @@ export default function App() {
         videoEmbedUrl: finalVideoEmbedUrl,
         rawIframe: videoData.rawIframe
       };
-    });
+    }).filter((item) => resolveItemActionUrl(item) !== null);
   }
 
   // Category counts for the 3 main categories
@@ -2546,7 +2628,7 @@ export default function App() {
   const handleTrackItemClick = useCallback(
     async (
       product: HubItem,
-      clickType: 'ดาวน์โหลดไฟล์' | 'ใช้งานเครื่องมือ' | 'เปิดดูวิดีโอ',
+      clickType: ActionLabelType,
       targetUrl: string
     ) => {
       const catKey = classifyItemCategory(product);
@@ -2727,7 +2809,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setActiveTab('Home');
+              navigateToTab('Home');
               setSearchQuery('');
               setSelectedSubcat('All');
             }}
@@ -2743,59 +2825,52 @@ export default function App() {
                 </h1>
               </div>
               <p className="text-[11px] text-slate-400 leading-tight">
-                คลัง Freeware &amp; Open Source, เครื่องมือเทรด Forex/Gold และสื่อความบันเทิง
+                บทความความรู้การเทรด Forex/Gold, เครื่องมือคำนวณ และแหล่งข้อมูล Open Source
               </p>
             </div>
           </button>
 
-          {/* 3 Main Categories + Home + Support Navigation */}
+          {/* Main Navigation */}
           <nav
             aria-label="เมนูหมวดหมู่หลัก"
             className="flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-800/90 max-w-full overflow-x-auto whitespace-nowrap"
           >
             <button
               type="button"
-              onClick={() => setActiveTab('Home')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              onClick={() => navigateToTab('Home')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                 activeTab === 'Home'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              <span>ทั้งหมด</span>
-              <span
-                className={`font-mono tabular-nums text-[10px] ${
-                  activeTab === 'Home' ? 'text-slate-900/80' : 'text-slate-500'
-                }`}
-              >
-                {categoryCounts.All}
-              </span>
+              <span>หน้าแรก</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('Software')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                activeTab === 'Software'
+              onClick={() => navigateToTab('Articles', null)}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === 'Articles'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>คลังซอฟต์แวร์</span>
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>บทความ &amp; คู่มือ</span>
               <span
                 className={`font-mono tabular-nums text-[10px] ${
-                  activeTab === 'Software' ? 'text-slate-900/80' : 'text-slate-500'
+                  activeTab === 'Articles' ? 'text-slate-900/80' : 'text-slate-500'
                 }`}
               >
-                {categoryCounts.Software}
+                {ORIGINAL_ARTICLES.length}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('Trading')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              onClick={() => navigateToTab('Trading')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                 activeTab === 'Trading'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -2814,14 +2889,34 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveTab('Entertainment')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              onClick={() => navigateToTab('Software')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === 'Software'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <Package className="w-3.5 h-3.5 shrink-0" />
+              <span>คลังซอฟต์แวร์</span>
+              <span
+                className={`font-mono tabular-nums text-[10px] ${
+                  activeTab === 'Software' ? 'text-slate-900/80' : 'text-slate-500'
+                }`}
+              >
+                {categoryCounts.Software}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('Entertainment')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                 activeTab === 'Entertainment'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              <Play className="w-3.5 h-3.5 shrink-0" />
+              <Compass className="w-3.5 h-3.5 shrink-0" />
               <span>ศูนย์รวมความบันเทิง</span>
               <span
                 className={`font-mono tabular-nums text-[10px] ${
@@ -2834,22 +2929,22 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveTab('Donate')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              onClick={() => navigateToTab('Donate')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                 activeTab === 'Donate'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
               <Heart className="w-3.5 h-3.5 shrink-0" />
-              <span>สนับสนุน &amp; ตั้งค่า Webhook</span>
+              <span>สนับสนุน</span>
             </button>
 
             {isAdminMode && (
               <button
                 type="button"
                 onClick={() => setActiveTab('SheetsConfig')}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                   activeTab === 'SheetsConfig'
                     ? 'bg-indigo-600 text-white font-bold'
                     : 'text-indigo-400 hover:text-white hover:bg-indigo-950/50 border border-indigo-900/60'
@@ -2892,7 +2987,10 @@ export default function App() {
         {/* ------------------------------------------------------------- */}
         {/* VIEW 1: CATALOG VIEW (Home, Software, Trading, Entertainment) */}
         {/* ------------------------------------------------------------- */}
-        {activeTab !== 'Donate' && activeTab !== 'SheetsConfig' && (
+        {(activeTab === 'Home' ||
+          activeTab === 'Software' ||
+          activeTab === 'Trading' ||
+          activeTab === 'Entertainment') && (
           <div className="space-y-6" id="catalog-view">
             {/* Worksheets switcher if connected Google Sheet has multiple tabs */}
             {worksheets.length > 1 && (
@@ -2924,6 +3022,88 @@ export default function App() {
               </div>
             )}
 
+            {/* FEATURED EDITORIAL ARTICLES PREVIEW — Shown at top of Home page 1 */}
+            {activeTab === 'Home' && currentPage === 1 && !searchQuery.trim() && (
+              <section
+                aria-label="บทความและคู่มือแนะนำ"
+                className="bg-[#0b101c] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5"
+              >
+                <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+                      <BookOpen className="w-4 h-4" />
+                      <span>บทความและคู่มือต้นฉบับโดยทีมงาน potnuengshop.com</span>
+                    </div>
+                    <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                      คลังความรู้การเทรด Forex/Gold และคู่มือซอฟต์แวร์ Open Source
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-400 max-w-2xl leading-relaxed">
+                      ศึกษาแนวทางการบริหารความเสี่ยง คำนวณขนาด Lot สำหรับทองคำ (XAUUSD) และวิธีใช้งานโปรแกรม Open Source ที่ปลอดภัยพร้อมเครื่องคำนวณออนไลน์ฟรี
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('Trading')}
+                      className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
+                      <span>เครื่องคำนวณการเทรด</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('Articles', null)}
+                      className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold px-4 py-2 rounded-xl cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <span>อ่านบทความทั้งหมด ({ORIGINAL_ARTICLES.length})</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {[ORIGINAL_ARTICLES[0], ORIGINAL_ARTICLES[1], ORIGINAL_ARTICLES[6], ORIGINAL_ARTICLES[7]]
+                    .filter(Boolean)
+                    .map((article) => (
+                      <article
+                        key={article.id}
+                        className="bg-[#070b13] border border-slate-800 hover:border-amber-500/40 rounded-xl overflow-hidden flex flex-col justify-between transition-colors group"
+                      >
+                        <div className="p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                            <span className="text-amber-400 font-semibold truncate">{article.category}</span>
+                            <span className="shrink-0 font-mono">{article.readMinutes} นาที</span>
+                          </div>
+                          <h3 className="text-sm font-bold text-white group-hover:text-amber-400 transition-colors leading-snug line-clamp-2">
+                            <button
+                              type="button"
+                              onClick={() => navigateToTab('Articles', article.slug)}
+                              className="text-left bg-transparent border-none p-0 text-inherit cursor-pointer"
+                            >
+                              {article.title}
+                            </button>
+                          </h3>
+                          <p className="text-xs text-slate-400 line-clamp-3 leading-relaxed">
+                            {article.summary}
+                          </p>
+                        </div>
+                        <div className="px-4 pb-4 pt-2 border-t border-slate-800/70 flex items-center justify-between text-[11px]">
+                          <span className="text-slate-500">{article.publishedAt}</span>
+                          <button
+                            type="button"
+                            onClick={() => navigateToTab('Articles', article.slug)}
+                            className="text-amber-400 hover:text-amber-300 font-semibold inline-flex items-center gap-0.5 cursor-pointer bg-transparent border-none p-0"
+                          >
+                            <span>อ่านต่อ</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                </div>
+              </section>
+            )}
+
             {/* INTERACTIVE TRADING CALCULATOR — Top of Trading Tab */}
             {activeTab === 'Trading' && <TradingCalculator />}
 
@@ -2931,20 +3111,20 @@ export default function App() {
             <div className="bg-[#0b101c] p-5 rounded-2xl border border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
               <div className="space-y-1">
                 <h2 className="text-lg font-bold text-white tracking-tight">
-                  {activeTab === 'Home' && 'ศูนย์รวมซอฟต์แวร์ เครื่องมือเทรด และความบันเทิง'}
-                  {activeTab === 'Software' && 'คลังซอฟต์แวร์ (Freeware & Open Source)'}
-                  {activeTab === 'Trading' && 'คลังเครื่องมือช่วยเทรด & บอท EA (MT4 / MT5 / TradingView)'}
-                  {activeTab === 'Entertainment' && 'ศูนย์รวมความบันเทิงและสื่อส่วนตัว'}
+                  {activeTab === 'Home' && 'สารบัญแหล่งข้อมูล Open Source, เครื่องมือเทรด และสื่อสร้างสรรค์'}
+                  {activeTab === 'Software' && 'คลังข้อมูลซอฟต์แวร์ (Freeware & Open Source)'}
+                  {activeTab === 'Trading' && 'แหล่งข้อมูลเครื่องมือวิเคราะห์กราฟ & บอท EA (MT4 / MT5 / TradingView)'}
+                  {activeTab === 'Entertainment' && 'รวมลิงก์สื่อความรู้ ภาพยนตร์ Open Movie และเพลงผ่อนคลาย'}
                 </h2>
                 <p className="text-xs text-slate-400">
                   {activeTab === 'Home' &&
-                    'คัดสรรโปรแกรม Open Source ถูกลิขสิทธิ์ เครื่องมือวิเคราะห์ตลาด Forex/Gold และลิงก์สื่อความบันเทิงคุณภาพ'}
+                    'รวบรวมข้อมูลรีวิวเบื้องต้นและลิงก์เชื่อมต่อไปยังเว็บไซต์ทางการของผู้พัฒนาและแหล่งเผยแพร่ที่ถูกต้องตามกฎหมาย'}
                   {activeTab === 'Software' &&
-                    'ดาวน์โหลดซอฟต์แวร์ใช้งานฟรีและโอเพนซอร์สจากแหล่งผู้พัฒนาทางการโดยตรง'}
+                    'คัดสรรซอฟต์แวร์ใช้งานฟรีและโอเพนซอร์สพร้อมลิงก์ตรงไปยังหน้าเว็บไซต์ทางการของผู้พัฒนา'}
                   {activeTab === 'Trading' &&
-                    'รวม EA, อินดิเคเตอร์ และสคริปต์ช่วยบริหารความเสี่ยงสำหรับเทรดเดอร์สาย Forex และทองคำ (XAUUSD)'}
+                    'รวมเครื่องคำนวณการเทรดและแหล่งศึกษาโค้ด MQL/อินดิเคเตอร์เพื่อฝึกวิเคราะห์และบริหารความเสี่ยง'}
                   {activeTab === 'Entertainment' &&
-                    'รวมลิงก์ภาพยนตร์สั้น Open Movie สารคดี แอนิเมชัน และเพลย์ลิสต์เพลงผ่อนคลายที่เปิดดูได้ทันที'}
+                    'แนะนำภาพยนตร์สั้น Open Movie ภายใต้สัญญาอนุญาตเปิด สารคดี และเพลย์ลิสต์ฟังผ่อนคลายจากช่องทางทางการ'}
                 </p>
               </div>
               <div className="relative w-full md:w-96 shrink-0">
@@ -3076,7 +3256,7 @@ export default function App() {
                         </p>
                       </div>
                       <div className="border-x border-slate-800">
-                        <span className="text-[11px] text-slate-500 block">ยอดใช้งาน / โหลด</span>
+                        <span className="text-[11px] text-slate-500 block">ยอดเข้าชมลิงก์</span>
                         <p className="text-sm font-bold text-emerald-400 font-mono tabular-nums mt-0.5">
                           {featClicks.toLocaleString()}
                         </p>
@@ -3091,7 +3271,7 @@ export default function App() {
 
                     {/* Primary & Secondary Actions */}
                     <div className="flex flex-wrap items-center gap-3">
-                      {featUrl ? (
+                      {featUrl && (
                         <a
                           href={featUrl}
                           target="_blank"
@@ -3100,23 +3280,15 @@ export default function App() {
                           className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold px-5 py-3 rounded-xl inline-flex items-center gap-2 transition-colors no-underline"
                         >
                           {featCatKey === 'Entertainment' ? (
-                            <Play className="w-4 h-4 fill-slate-950" />
+                            <Compass className="w-4 h-4" />
                           ) : featCatKey === 'Trading' ? (
                             <Wrench className="w-4 h-4" />
                           ) : (
-                            <Download className="w-4 h-4" />
+                            <Globe className="w-4 h-4" />
                           )}
                           <span>{featMeta.actionLabel}</span>
                           <ExternalLink className="w-3.5 h-3.5 opacity-80" />
                         </a>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled
-                          className="bg-slate-800 text-slate-500 text-xs font-bold px-5 py-3 rounded-xl inline-flex items-center gap-2 cursor-not-allowed border border-slate-700"
-                        >
-                          <span>เร็วๆ นี้</span>
-                        </button>
                       )}
 
                       <button
@@ -3280,8 +3452,8 @@ export default function App() {
 
                             {/* Compact Stats Row */}
                             <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
-                              <span className="flex items-center gap-1 text-emerald-400">
-                                <Download className="w-3 h-3" />
+                              <span className="flex items-center gap-1 text-emerald-400" title="ยอดเข้าชมลิงก์">
+                                <ExternalLink className="w-3 h-3" />
                                 {displayedClicks.toLocaleString()}
                               </span>
                               <span className="flex items-center gap-1">
@@ -3301,7 +3473,7 @@ export default function App() {
                                 <span>รายละเอียด</span>
                               </button>
 
-                              {actionUrl ? (
+                              {actionUrl && (
                                 <a
                                   href={actionUrl}
                                   target="_blank"
@@ -3310,23 +3482,15 @@ export default function App() {
                                   className="col-span-3 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold py-2.5 px-3 rounded-xl transition-colors flex items-center justify-center gap-1.5 no-underline"
                                 >
                                   {catKey === 'Entertainment' ? (
-                                    <Play className="w-3.5 h-3.5 fill-slate-950 shrink-0" />
+                                    <Compass className="w-3.5 h-3.5 shrink-0" />
                                   ) : catKey === 'Trading' ? (
                                     <Wrench className="w-3.5 h-3.5 shrink-0" />
                                   ) : (
-                                    <Download className="w-3.5 h-3.5 shrink-0" />
+                                    <Globe className="w-3.5 h-3.5 shrink-0" />
                                   )}
                                   <span className="truncate">{catMeta.actionLabel}</span>
                                   <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
                                 </a>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled
-                                  className="col-span-3 bg-slate-800/90 text-slate-500 border border-slate-700/80 text-xs font-bold py-2.5 px-3 rounded-xl flex items-center justify-center cursor-not-allowed"
-                                >
-                                  เร็วๆ นี้
-                                </button>
                               )}
                             </div>
                           </div>
@@ -3474,6 +3638,31 @@ export default function App() {
             )}
 
           </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* VIEW 1B: ORIGINAL EDITORIAL ARTICLES & GUIDES HUB             */}
+        {/* ------------------------------------------------------------- */}
+        {activeTab === 'Articles' && (
+          <ArticlesSection
+            selectedArticleSlug={selectedArticleSlug}
+            onSelectArticle={(slug) => navigateToTab('Articles', slug)}
+            onOpenTradingTools={() => navigateToTab('Trading')}
+          />
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* VIEW 1C: LEGAL & TRUST PAGES (About/Contact/Privacy/Disclaimer) */}
+        {/* ------------------------------------------------------------- */}
+        {isLegalPage(activeTab) && (
+          <LegalPagesView
+            page={activeTab}
+            onNavigatePage={(p) => navigateToTab(p)}
+            onBackHome={() => navigateToTab('Home')}
+            onToast={pushToast}
+            customAppsScriptUrl={customAppsScriptUrl || undefined}
+            spreadsheetId={activeSpreadsheetId || GLOBAL_DEFAULT_SPREADSHEET_ID}
+          />
         )}
 
         {/* ------------------------------------------------------------- */}
@@ -4634,7 +4823,7 @@ export default function App() {
                     </p>
                   </div>
                   <div className="bg-[#070b13] p-3 rounded-xl border border-slate-800">
-                    <span className="text-[10px] text-slate-500 block">ยอดใช้งาน / โหลด</span>
+                    <span className="text-[10px] text-slate-500 block">ยอดเข้าชมลิงก์</span>
                     <p className="text-xs font-bold text-emerald-400 mt-1 font-mono tabular-nums">
                       {modalClicks.toLocaleString()}
                     </p>
@@ -4657,7 +4846,7 @@ export default function App() {
                 <div className="bg-emerald-950/20 border border-emerald-500/20 p-3.5 rounded-xl text-xs text-emerald-300 flex items-center gap-3">
                   <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
                   <p className="text-slate-300 text-[11px] leading-relaxed">
-                    ลิงก์ปลายทางจะเปิดในแท็บใหม่โดยตรง (<code className="text-emerald-300">noopener, noreferrer</code>) จากแหล่งข้อมูลที่ระบุในฐานข้อมูล Google Sheets
+                    ลิงก์ปลายทางจะนำท่านไปยังเว็บไซต์ของผู้พัฒนาหรือแหล่งเผยแพร่ต้นทางโดยตรงในแท็บใหม่ (<code className="text-emerald-300">noopener, noreferrer</code>) เว็บไซต์นี้ไม่ได้โฮสต์ไฟล์ติดตั้งหรือสตรีมวิดีโอที่มีลิขสิทธิ์ไว้บนเซิร์ฟเวอร์
                   </p>
                 </div>
 
@@ -4671,7 +4860,7 @@ export default function App() {
                     ปิดหน้าต่าง
                   </button>
 
-                  {modalUrl ? (
+                  {modalUrl && (
                     <a
                       href={modalUrl}
                       target="_blank"
@@ -4680,23 +4869,15 @@ export default function App() {
                       className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold py-2.5 px-6 rounded-xl inline-flex items-center gap-2 transition-colors no-underline"
                     >
                       {modalCatKey === 'Entertainment' ? (
-                        <Play className="w-4 h-4 fill-slate-950" />
+                        <Compass className="w-4 h-4" />
                       ) : modalCatKey === 'Trading' ? (
                         <Wrench className="w-4 h-4" />
                       ) : (
-                        <Download className="w-4 h-4" />
+                        <Globe className="w-4 h-4" />
                       )}
                       <span>{modalMeta.actionLabel}</span>
                       <ExternalLink className="w-3.5 h-3.5 opacity-80" />
                     </a>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      className="bg-slate-800 text-slate-500 border border-slate-700 text-xs font-bold py-2.5 px-6 rounded-xl cursor-not-allowed"
-                    >
-                      เร็วๆ นี้
-                    </button>
                   )}
                 </div>
               </div>
@@ -4708,14 +4889,152 @@ export default function App() {
       {/* Toast Notification Stack */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
-      {/* Clean Page Footer */}
-      <footer className="mt-auto bg-[#0b101c] border-t border-slate-800/80 py-5 text-center text-xs text-slate-500 leading-relaxed">
-        <p className="font-semibold text-slate-300">
-          &copy; {new Date().getFullYear()} All-in-One Hub — คลัง Freeware &amp; Open Source, เครื่องมือช่วยเทรด Forex/Gold และสื่อความบันเทิง
-        </p>
-        <p className="text-[11px] text-slate-500 mt-1">
-          เชื่อมต่อฐานข้อมูลผ่าน Google Sheets และ Google Apps Script Webhook
-        </p>
+      {/* Structured Multi-Column Footer with Legal & Trust Pages */}
+      <footer className="mt-auto bg-[#0b101c] border-t border-slate-800/80 text-xs text-slate-400">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 grid grid-cols-1 md:grid-cols-12 gap-8">
+          {/* Site Identity & Editorial Mission */}
+          <div className="md:col-span-5 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 bg-amber-500 rounded-lg flex items-center justify-center font-black text-slate-950 text-sm">
+                AH
+              </div>
+              <div>
+                <p className="text-sm font-bold text-white leading-tight">
+                  All-in-One <span className="text-amber-400">Hub</span>
+                </p>
+                <p className="text-[11px] text-slate-500">potnuengshop.com</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              แหล่งเผยแพร่บทความให้ความรู้ด้านการบริหารความเสี่ยงในการเทรด Forex/ทองคำ (XAUUSD) เครื่องคำนวณการเทรดออนไลน์ และสารบัญแนะนำซอฟต์แวร์ Open Source ถูกลิขสิทธิ์ที่เชื่อมต่อไปยังเว็บไซต์ทางการของผู้พัฒนาโดยตรง
+            </p>
+            <p className="text-[11px] text-slate-500">
+              ติดต่อผู้ดูแลเว็บไซต์:{' '}
+              <a
+                href="mailto:pnmall4u@gmail.com"
+                className="text-amber-400 hover:text-amber-300 underline"
+              >
+                pnmall4u@gmail.com
+              </a>
+            </p>
+          </div>
+
+          {/* Main Content Navigation */}
+          <div className="md:col-span-3 space-y-3">
+            <h3 className="text-xs font-bold text-white uppercase tracking-wider">หมวดหมู่เนื้อหา</h3>
+            <ul className="space-y-2">
+              <li>
+                <a
+                  href="?page=articles"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('Articles', null);
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  บทความ &amp; คู่มือ ({ORIGINAL_ARTICLES.length})
+                </a>
+              </li>
+              <li>
+                <a
+                  href="?page=trading"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('Trading');
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  เครื่องคำนวณ &amp; เครื่องมือเทรด
+                </a>
+              </li>
+              <li>
+                <a
+                  href="?page=software"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('Software');
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  คลังซอฟต์แวร์ Open Source
+                </a>
+              </li>
+              <li>
+                <a
+                  href="?page=entertainment"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('Entertainment');
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  ศูนย์รวมความบันเทิง Open Movie
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          {/* Policy & Trust Pages (Required for AdSense Transparency) */}
+          <div className="md:col-span-4 space-y-3">
+            <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+              ข้อมูลเว็บไซต์ &amp; นโยบาย (Policies)
+            </h3>
+            <ul className="space-y-2">
+              <li>
+                <a
+                  href="?page=about"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('About');
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  เกี่ยวกับเรา (About Us)
+                </a>
+              </li>
+              <li>
+                <a
+                  href="?page=contact"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('Contact');
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  ติดต่อเรา (Contact Us)
+                </a>
+              </li>
+              <li>
+                <a
+                  href="?page=privacy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('Privacy');
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  นโยบายความเป็นส่วนตัว (Privacy Policy)
+                </a>
+              </li>
+              <li>
+                <a
+                  href="?page=disclaimer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('Disclaimer');
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  ข้อจำกัดความรับผิดชอบ (Disclaimer)
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div className="border-t border-slate-800/80 py-4 px-4 text-center text-[11px] text-slate-500">
+          &copy; {new Date().getFullYear()} All-in-One Hub (potnuengshop.com) — สงวนลิขสิทธิ์ • เนื้อหาและเครื่องมือทั้งหมดจัดทำขึ้นเพื่อการศึกษาและข้อมูลอ้างอิงเท่านั้น
+        </div>
       </footer>
     </div>
   );

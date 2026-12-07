@@ -30,7 +30,7 @@ export function saveAppsScriptUrl(url: string): void {
 
 export interface DonationWebhookPayload {
   action: 'log_donation';
-  type: 'donation';
+  type: 'donation' | 'contact';
   timestamp: string;
   date: string;
   donorName: string;
@@ -50,7 +50,13 @@ export interface ClickWebhookPayload {
   itemId: string;
   itemTitle: string;
   category: string;
-  clickType: 'ดาวน์โหลดไฟล์' | 'ใช้งานเครื่องมือ' | 'เปิดดูวิดีโอ';
+  clickType:
+    | 'เว็บไซต์ผู้พัฒนา'
+    | 'ดูข้อมูลเครื่องมือ'
+    | 'ไปยังแหล่งเผยแพร่'
+    | 'ดาวน์โหลดไฟล์'
+    | 'ใช้งานเครื่องมือ'
+    | 'เปิดดูวิดีโอ';
   targetUrl: string;
   spreadsheetId?: string;
   sheetTitle: string;

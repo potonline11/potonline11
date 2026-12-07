@@ -75,17 +75,6 @@ export const mockSpreadsheets: MockSpreadsheet[] = [
           '4.9'
         ],
         [
-          'Gold News Volatility Filter EA v2.0 (Coming Soon)',
-          'เครื่องมือ & บอทเทรด',
-          'ระบบหยุดการเปิดออเดอร์อัตโนมัติก่อนข่าวเศรษฐกิจสำคัญ (CPI / NFP / FOMC) กำลังอยู่ในขั้นตอนทดสอบความเสถียรขั้นสุดท้าย',
-          '5490',
-          '1210',
-          '1.2 MB',
-          IMG_TRADING,
-          '',
-          '4.6'
-        ],
-        [
           'Visual Studio Code (Official Open Source Editor)',
           'คลังซอฟต์แวร์',
           'โปรแกรมแก้ไขโค้ด Open Source ยอดนิยมจาก Microsoft รองรับภาษาโปรแกรมมิ่งครบครัน ส่วนเสริมมากมาย ใช้งานฟรีสำหรับ Windows, macOS และ Linux',
@@ -172,17 +161,6 @@ export const mockSpreadsheets: MockSpreadsheet[] = [
           IMG_SOFTWARE,
           'https://www.audacityteam.org/download/',
           '4.8'
-        ],
-        [
-          'Personal Finance & Trade Journal Sheet (Template)',
-          'คลังซอฟต์แวร์',
-          'เทมเพลตบันทึกการเทรดและการบริหารจัดการงบประมาณส่วนบุคคลบนระบบคลาวด์ กำลังเตรียมเปิดให้ดาวน์โหลดเวอร์ชันอัปเดตเร็วๆ นี้',
-          '7600',
-          '3200',
-          'Template',
-          IMG_SOFTWARE,
-          '',
-          '4.7'
         ],
         [
           'Charge — Blender Studio Open Movie (4K Short Film)',
