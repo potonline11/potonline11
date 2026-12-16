@@ -23,6 +23,8 @@ import { ORIGINAL_ARTICLES } from './data/articles';
 import { TradingCalculator } from './components/TradingCalculator';
 import { ArticlesSection } from './components/ArticlesSection';
 import { LegalPagesView, LegalPageKey } from './components/LegalPagesView';
+import { DomainSearchBox, HOSTING_STORE_URL } from './components/DomainSearchBox';
+import { HostingDomainPage } from './components/HostingDomainPage';
 import { ToastContainer, ToastMessage } from './components/ToastContainer';
 import {
   APPS_SCRIPT_URL,
@@ -105,7 +107,10 @@ import {
   Send,
   Wrench,
   Link2,
-  Check
+  Check,
+  Server,
+  Menu,
+  X
 } from 'lucide-react';
 
 
@@ -894,13 +899,14 @@ export const GLOBAL_DEFAULT_FIREBASE_CONFIG =
 export const GLOBAL_DEFAULT_GOOGLE_CLIENT_ID = ((import.meta as any).env?.VITE_DEFAULT_GOOGLE_CLIENT_ID) || '';
 
 export default function App() {
-  // Navigation tabs (Home, Articles, Software, Trading, Entertainment, Donate, About, Contact, Privacy, Disclaimer, SheetsConfig)
+  // Navigation tabs (Home, Articles, Hosting, Software, Trading, Entertainment, Donate, About, Contact, Privacy, Disclaimer, SheetsConfig)
   const [activeTab, setActiveTab] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('article')) return 'Articles';
     const pageParam = (params.get('page') || '').toLowerCase();
     const map: Record<string, string> = {
       articles: 'Articles',
+      hosting: 'Hosting',
       software: 'Software',
       trading: 'Trading',
       entertainment: 'Entertainment',
@@ -912,6 +918,9 @@ export default function App() {
     };
     return map[pageParam] || 'Home';
   });
+
+  // Mobile hamburger navigation menu drawer state
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   // Active article reader slug (synced with ?article=<slug>)
   const [selectedArticleSlug, setSelectedArticleSlug] = useState<string | null>(() => {
@@ -944,6 +953,7 @@ export default function App() {
     const titleMap: Record<string, string> = {
       Home: 'All-in-One Hub — บทความการเทรด เครื่องมือคำนวณ และคลังซอฟต์แวร์ Open Source',
       Articles: 'บทความและคู่มือการเทรด Forex/Gold & Open Source | All-in-One Hub',
+      Hosting: 'เช่า Web Hosting, VPS & จดโดเมน — NOINASHOP Cloud & Domain Hub | All-in-One Hub',
       Software: 'คลังซอฟต์แวร์ Freeware & Open Source | All-in-One Hub',
       Trading: 'เครื่องคำนวณ Lot Size, กำไรทองคำ XAUUSD & เครื่องมือเทรด | All-in-One Hub',
       Entertainment: 'ศูนย์รวมสื่อความบันเทิงและภาพยนตร์ Open Movie | All-in-One Hub',
@@ -966,6 +976,7 @@ export default function App() {
   const navigateToTab = useCallback((tab: string, articleSlug: string | null = null) => {
     setActiveTab(tab);
     setSelectedArticleSlug(articleSlug);
+    setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -2804,7 +2815,7 @@ export default function App() {
     <div className="min-h-screen bg-[#070b13] text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-slate-950">
       {/* Main Header & Navigation */}
       <header className="bg-[#0b101c]/95 border-b border-slate-800/80 sticky top-0 z-40 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col lg:flex-row items-center justify-between gap-3.5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4">
           {/* Brand Logo Group */}
           <button
             type="button"
@@ -2815,30 +2826,28 @@ export default function App() {
             }}
             className="flex items-center gap-3 text-left cursor-pointer group shrink-0 bg-transparent border-none p-0"
           >
-            <div className="w-10 h-10 bg-amber-500 rounded-xl flex items-center justify-center font-black text-slate-950 text-lg tracking-tight group-hover:bg-amber-400 transition-colors">
+            <div className="w-9 h-9 bg-amber-500 rounded-xl flex items-center justify-center font-black text-slate-950 text-base tracking-tight group-hover:bg-amber-400 transition-colors shrink-0">
               AH
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight text-white">
-                  All-in-One <span className="text-amber-400">Hub</span>
-                </h1>
-              </div>
-              <p className="text-[11px] text-slate-400 leading-tight">
-                บทความความรู้การเทรด Forex/Gold, เครื่องมือคำนวณ และแหล่งข้อมูล Open Source
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap">
+                All-in-One <span className="text-amber-400">Hub</span>
+              </h1>
+              <p className="hidden xl:block text-[11px] text-slate-400 leading-tight whitespace-nowrap">
+                บทความความรู้การเทรด Forex/Gold, Hosting &amp; โดเมน และซอฟต์แวร์ Open Source
               </p>
             </div>
           </button>
 
-          {/* Main Navigation */}
+          {/* Desktop Main Navigation */}
           <nav
             aria-label="เมนูหมวดหมู่หลัก"
-            className="flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-800/90 max-w-full overflow-x-auto whitespace-nowrap"
+            className="hidden lg:flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-800/90 overflow-x-auto whitespace-nowrap"
           >
             <button
               type="button"
               onClick={() => navigateToTab('Home')}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'Home'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -2850,7 +2859,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateToTab('Articles', null)}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'Articles'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -2869,8 +2878,21 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => navigateToTab('Hosting')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                activeTab === 'Hosting'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <Server className="w-3.5 h-3.5 shrink-0" />
+              <span>เช่า Hosting &amp; โดเมน</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => navigateToTab('Trading')}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'Trading'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -2890,7 +2912,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateToTab('Software')}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'Software'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -2910,7 +2932,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateToTab('Entertainment')}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'Entertainment'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -2930,7 +2952,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateToTab('Donate')}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'Donate'
                   ? 'bg-amber-500 text-slate-950 font-bold'
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -2944,7 +2966,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('SheetsConfig')}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                   activeTab === 'SheetsConfig'
                     ? 'bg-indigo-600 text-white font-bold'
                     : 'text-indigo-400 hover:text-white hover:bg-indigo-950/50 border border-indigo-900/60'
@@ -2955,7 +2977,180 @@ export default function App() {
               </button>
             )}
           </nav>
+
+          {/* Mobile Quick Controls & Hamburger Menu Toggle */}
+          <div className="flex lg:hidden items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigateToTab('Hosting')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === 'Hosting'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'bg-slate-900 border border-slate-800 text-amber-400 hover:bg-slate-800'
+              }`}
+            >
+              <Server className="w-3.5 h-3.5 shrink-0" />
+              <span>Hosting</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-expanded={mobileMenuOpen}
+              aria-label={mobileMenuOpen ? 'ปิดเมนูนำทาง' : 'เปิดเมนูนำทาง'}
+              className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </div>
+
+        {/* Mobile Hamburger Dropdown Navigation Menu */}
+        {mobileMenuOpen && (
+          <nav
+            aria-label="เมนูนำทางมือถือ"
+            className="lg:hidden border-t border-slate-800/90 bg-[#0b101c] px-4 py-3 space-y-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => navigateToTab('Home')}
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                activeTab === 'Home'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Home className="w-4 h-4 shrink-0" />
+                <span>หน้าแรก</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('Articles', null)}
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                activeTab === 'Articles'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <BookOpen className="w-4 h-4 shrink-0" />
+                <span>บทความ &amp; คู่มือ</span>
+              </span>
+              <span className="font-mono tabular-nums text-xs opacity-75">{ORIGINAL_ARTICLES.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('Hosting')}
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                activeTab === 'Hosting'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-200 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Server className="w-4 h-4 shrink-0" />
+                <span>เช่า Hosting &amp; โดเมน</span>
+              </span>
+              <span className="text-[11px] opacity-75">NOINASHOP</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('Trading')}
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                activeTab === 'Trading'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <TrendingUp className="w-4 h-4 shrink-0" />
+                <span>เครื่องมือ &amp; บอทเทรด</span>
+              </span>
+              <span className="font-mono tabular-nums text-xs opacity-75">{categoryCounts.Trading}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('Software')}
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                activeTab === 'Software'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Package className="w-4 h-4 shrink-0" />
+                <span>คลังซอฟต์แวร์</span>
+              </span>
+              <span className="font-mono tabular-nums text-xs opacity-75">{categoryCounts.Software}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('Entertainment')}
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                activeTab === 'Entertainment'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Compass className="w-4 h-4 shrink-0" />
+                <span>ศูนย์รวมความบันเทิง</span>
+              </span>
+              <span className="font-mono tabular-nums text-xs opacity-75">{categoryCounts.Entertainment}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToTab('Donate')}
+              className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                activeTab === 'Donate'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Heart className="w-4 h-4 shrink-0" />
+                <span>สนับสนุน</span>
+              </span>
+            </button>
+
+            <a
+              href={HOSTING_STORE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setMobileMenuOpen(false)}
+              className="w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold text-amber-400 hover:bg-slate-900 border border-slate-800/90 flex items-center justify-between no-underline transition-colors"
+            >
+              <span>ไปที่หน้าร้าน NOINASHOP Hosting &amp; Domain</span>
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            </a>
+
+            {isAdminMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('SheetsConfig');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center gap-2.5 ${
+                  activeTab === 'SheetsConfig'
+                    ? 'bg-indigo-600 text-white font-bold'
+                    : 'text-indigo-400 hover:text-white hover:bg-indigo-950/50 border border-indigo-900/60'
+                }`}
+              >
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                <span>จัดการ Google Sheets</span>
+              </button>
+            )}
+          </nav>
+        )}
       </header>
 
       {/* Primary Dashboard Container */}
@@ -3020,6 +3215,22 @@ export default function App() {
                   ))}
                 </div>
               </div>
+            )}
+
+            {/* HOMEPAGE DOMAIN SEARCH BOX — Placed above featured articles on Home page */}
+            {activeTab === 'Home' && currentPage === 1 && !searchQuery.trim() && (
+              <DomainSearchBox
+                variant="home"
+                onViewHostingPage={() => navigateToTab('Hosting')}
+                onDomainCheck={(domain) =>
+                  pushToast(
+                    'info',
+                    `กำลังตรวจสอบโดเมน ${domain}`,
+                    'ระบบส่งคำค้นหาไปยังหน้าผลลัพธ์ของ NOINASHOP ในแท็บใหม่แล้ว'
+                  )
+                }
+                onValidationError={(msg) => pushToast('warning', msg)}
+              />
             )}
 
             {/* FEATURED EDITORIAL ARTICLES PREVIEW — Shown at top of Home page 1 */}
@@ -3648,6 +3859,16 @@ export default function App() {
             selectedArticleSlug={selectedArticleSlug}
             onSelectArticle={(slug) => navigateToTab('Articles', slug)}
             onOpenTradingTools={() => navigateToTab('Trading')}
+          />
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* VIEW 1B-2: NOINASHOP CLOUD & DOMAIN HUB (Hosting & Domain)    */}
+        {/* ------------------------------------------------------------- */}
+        {activeTab === 'Hosting' && (
+          <HostingDomainPage
+            onBackHome={() => navigateToTab('Home')}
+            onToast={pushToast}
           />
         )}
 
@@ -4933,6 +5154,18 @@ export default function App() {
                   className="text-slate-400 hover:text-amber-400 transition-colors"
                 >
                   บทความ &amp; คู่มือ ({ORIGINAL_ARTICLES.length})
+                </a>
+              </li>
+              <li>
+                <a
+                  href="?page=hosting"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToTab('Hosting');
+                  }}
+                  className="text-slate-400 hover:text-amber-400 transition-colors"
+                >
+                  เช่า Hosting &amp; โดเมน (NOINASHOP)
                 </a>
               </li>
               <li>
